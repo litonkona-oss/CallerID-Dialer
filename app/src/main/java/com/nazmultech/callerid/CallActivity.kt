@@ -1,225 +1,153 @@
 package com.nazmultech.callerid
 
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
-import android.graphics.Color
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
-import android.os.Bundle
-import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.telecom.Call
-import android.telecom.CallAudioState
-import android.view.Gravity
-import android.view.WindowManager
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.appcompat.app.AppCompatActivity
+import android.telecom.InCallService
 
-class CallActivity : AppCompatActivity() {
+class MyInCallService : InCallService() {
 
-    private var isMuted = false
-    private var isSpeaker = false
-    private var isHeld = false
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var captionAnimator: ObjectAnimator? = null
-    private lateinit var captionView: TextView
+    companion object {
+        var instance: MyInCallService? = null
+        var currentCall: Call? = null
+        var onCallStateChanged: ((Call?) -> Unit)? = null
 
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
+        fun stopRingtone() {
+            instance?.stopIncomingRingtone()
         }
-        @Suppress("DEPRECATION")
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-        )
+    }
 
-        acquireScreenWakeLock()
+    private var ringtone: Ringtone? = null
+    private var vibrator: Vibrator? = null
 
-        val name = intent.getStringExtra("caller_name") ?: "Unknown Caller"
-        val number = intent.getStringExtra("caller_number") ?: ""
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(Color.parseColor("#0F172A"))
-            setPadding(48, 48, 48, 48)
-        }
-
-        captionView = TextView(this).apply {
-            text = "CALLING..."
-            textSize = 18f
-            setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 18)
-        }
-
-        val nameView = TextView(this).apply {
-            text = name
-            textSize = 32f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-        }
-
-        val numView = TextView(this).apply {
-            text = number
-            textSize = 20f
-            setTextColor(Color.parseColor("#CBD5E1"))
-            gravity = Gravity.CENTER
-            setPadding(0, 12, 0, 48)
-        }
-
-        val controlsRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-
-        val muteBtn = Button(this).apply {
-            text = "Mute"
-            setOnClickListener {
-                isMuted = !isMuted
-                MyInCallService.instance?.setMuted(isMuted)
-                text = if (isMuted) "Unmute" else "Mute"
-            }
-        }
-
-        val speakerBtn = Button(this).apply {
-            text = "Speaker"
-            setOnClickListener {
-                isSpeaker = !isSpeaker
-                val route = if (isSpeaker) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
-                MyInCallService.instance?.setAudioRoute(route)
-                text = if (isSpeaker) "Earpiece" else "Speaker"
-            }
-        }
-
-        val holdBtn = Button(this).apply {
-            text = "Hold"
-            setOnClickListener {
-                val call = MyInCallService.currentCall ?: return@setOnClickListener
-                if (!isHeld) {
-                    call.hold()
-                    isHeld = true
-                    text = "Unhold"
-                } else {
-                    call.unhold()
-                    isHeld = false
-                    text = "Hold"
-                }
-            }
-        }
-
-        controlsRow.addView(muteBtn)
-        controlsRow.addView(speakerBtn)
-        controlsRow.addView(holdBtn)
-
-        val answerBtn = Button(this).apply {
-            text = "Answer"
-            setBackgroundColor(Color.parseColor("#16A34A"))
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                MyInCallService.stopRingtone()
-                MyInCallService.currentCall?.answer(0)
-            }
-        }
-
-        val hangupBtn = Button(this).apply {
-            text = "Reject / End"
-            setBackgroundColor(Color.parseColor("#DC2626"))
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                MyInCallService.stopRingtone()
-                val call = MyInCallService.currentCall
-                if (call?.state == Call.STATE_RINGING) {
-                    call.reject(false, null)
-                } else {
-                    call?.disconnect()
-                }
-                releaseWakeLock()
-                finish()
-            }
-        }
-
-        root.addView(captionView)
-        root.addView(nameView)
-        root.addView(numView)
-        root.addView(controlsRow)
-        root.addView(answerBtn)
-        root.addView(hangupBtn)
-        setContentView(root)
-
-        applyCallCaption(MyInCallService.currentCall)
-
-        MyInCallService.onCallStateChanged = { call ->
-            runOnUiThread {
-                if (call == null || call.state == Call.STATE_DISCONNECTED) {
-                    MyInCallService.stopRingtone()
-                    releaseWakeLock()
-                    finish()
-                } else {
-                    applyCallCaption(call)
-                }
+    private val callback = object : Call.Callback() {
+        override fun onStateChanged(call: Call, state: Int) {
+            super.onStateChanged(call, state)
+            handleCallState(call, state)
+            onCallStateChanged?.invoke(call)
+            if (state == Call.STATE_DISCONNECTED) {
+                stopIncomingRingtone()
+                currentCall = null
+                onCallStateChanged?.invoke(null)
             }
         }
     }
 
-    private fun applyCallCaption(call: Call?) {
-        val (label, colorHex) = when (call?.state) {
-            Call.STATE_RINGING -> "◀ INCOMING CALL..." to "#22C55E"
-            Call.STATE_DIALING, Call.STATE_CONNECTING -> "▶ OUTGOING CALL..." to "#38BDF8"
-            Call.STATE_ACTIVE -> "● CONNECTED" to "#A78BFA"
-            Call.STATE_HOLDING -> "❚❚ ON HOLD" to "#F59E0B"
-            Call.STATE_DISCONNECTED -> "✕ CALL ENDED" to "#EF4444"
-            else -> "▶ CALLING..." to "#38BDF8"
-        }
-
-        captionView.text = label
-        captionView.setTextColor(Color.parseColor(colorHex))
-
-        captionAnimator?.cancel()
-        captionAnimator = ObjectAnimator.ofFloat(captionView, "alpha", 0.25f, 1.0f).apply {
-            duration = 650
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            start()
-        }
-    }
-
-    private fun acquireScreenWakeLock() {
-        try {
-            val pm = getSystemService(PowerManager::class.java)
-            @Suppress("DEPRECATION")
-            val wl = pm.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
-                "CallerID:IncomingWakeLock"
-            )
-            wl.acquire(25_000L)
-            wakeLock = wl
-        } catch (_: Exception) {
-        }
-    }
-
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        } catch (_: Exception) {
-        } finally {
-            wakeLock = null
-        }
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        vibrator = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
     }
 
     override fun onDestroy() {
-        captionAnimator?.cancel()
-        releaseWakeLock()
+        stopIncomingRingtone()
         super.onDestroy()
+        if (instance == this) {
+            instance = null
+        }
+    }
+
+    override fun onCallAdded(call: Call) {
+        super.onCallAdded(call)
+        currentCall = call
+        call.registerCallback(callback)
+
+        handleCallState(call, call.state)
+
+        val number = call.details.handle?.schemeSpecificPart ?: "Unknown"
+        val entry = CallerDb.lookup(this, number)
+        val matchedName = entry?.name ?: "Unknown Caller"
+        val photoUrl = entry?.photoUrl ?: ""
+
+        val intent = Intent(this, CallActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("caller_number", number)
+            putExtra("caller_name", matchedName)
+            putExtra("caller_photo", photoUrl)
+        }
+        startActivity(intent)
+    }
+
+    override fun onCallRemoved(call: Call) {
+        super.onCallRemoved(call)
+        call.unregisterCallback(callback)
+        stopIncomingRingtone()
+        if (currentCall == call) {
+            currentCall = null
+            onCallStateChanged?.invoke(null)
+        }
+    }
+
+    private fun handleCallState(call: Call, state: Int) {
+        if (state == Call.STATE_RINGING) {
+            startIncomingRingtone()
+        } else {
+            stopIncomingRingtone()
+        }
+    }
+
+    private fun startIncomingRingtone() {
+        val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        if (audioManager.ringerMode == AudioManager.RINGER_MODE_SILENT) return
+
+        try {
+            if (ringtone == null) {
+                val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                ringtone = RingtoneManager.getRingtone(this, uri)?.apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        isLooping = true
+                    }
+                    audioAttributes = AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                }
+            }
+            if (ringtone?.isPlaying != true) {
+                ringtone?.play()
+            }
+        } catch (_: Exception) {
+        }
+
+        if (audioManager.ringerMode == AudioManager.RINGER_MODE_VIBRATE ||
+            audioManager.ringerMode == AudioManager.RINGER_MODE_NORMAL
+        ) {
+            try {
+                val pattern = longArrayOf(0, 700, 500)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vibrator?.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vibrator?.vibrate(pattern, 0)
+                }
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun stopIncomingRingtone() {
+        try {
+            if (ringtone?.isPlaying == true) {
+                ringtone?.stop()
+            }
+        } catch (_: Exception) {
+        } finally {
+            ringtone = null
+        }
+
+        try {
+            vibrator?.cancel()
+        } catch (_: Exception) {
+        }
     }
 }
