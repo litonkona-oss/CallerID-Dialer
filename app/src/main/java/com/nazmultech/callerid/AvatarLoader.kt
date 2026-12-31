@@ -82,33 +82,58 @@ object AvatarLoader {
         return outer to imageView
     }
 
-    fun loadInto(context: Context, url: String?, imageView: ImageView) {
+    fun loadInto(
+        context: Context,
+        url: String?,
+        imageView: ImageView,
+        onResult: ((Boolean, String) -> Unit)? = null
+    ) {
         val cleanUrl = url?.trim().orEmpty()
         imageView.tag = cleanUrl
         imageView.setImageResource(android.R.drawable.sym_def_app_icon)
 
-        if (!isValidHttpUrl(cleanUrl)) return
+        if (!isValidHttpUrl(cleanUrl)) {
+            onResult?.invoke(false, "Invalid or empty URL")
+            return
+        }
 
         memoryCache.get(cleanUrl)?.let { cached ->
             imageView.setImageBitmap(cached)
+            onResult?.invoke(true, "Memory cache")
             return
         }
 
         val cacheFile = cacheFileFor(context, cleanUrl)
         executor.execute {
             var bmp: Bitmap? = null
+            var status = "OK"
+
             if (cacheFile.exists() && cacheFile.length() > 0) {
                 bmp = BitmapFactory.decodeFile(cacheFile.absolutePath)
+                if (bmp == null) {
+                    cacheFile.delete()
+                } else {
+                    status = "Disk cache"
+                }
             }
+
             if (bmp == null) {
-                bmp = downloadBitmap(cleanUrl, cacheFile)
+                val (downloaded, reason) = downloadBitmap(cleanUrl, cacheFile)
+                bmp = downloaded
+                status = reason
             }
+
             if (bmp != null) {
                 memoryCache.put(cleanUrl, bmp)
                 mainHandler.post {
                     if (imageView.tag == cleanUrl) {
                         imageView.setImageBitmap(bmp)
                     }
+                    onResult?.invoke(true, status)
+                }
+            } else {
+                mainHandler.post {
+                    onResult?.invoke(false, status)
                 }
             }
         }
@@ -119,22 +144,40 @@ object AvatarLoader {
         return lower.startsWith("https://") || lower.startsWith("http://")
     }
 
-    private fun downloadBitmap(urlStr: String, outFile: File): Bitmap? {
+    private fun downloadBitmap(urlStr: String, outFile: File): Pair<Bitmap?, String> {
         return try {
-            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 10_000
+            val encodedUrl = urlStr.replace(" ", "%20")
+            val conn = (URL(encodedUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 10_000
+                readTimeout = 12_000
                 instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "CallerID-Dialer/1.0")
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Android 10; Mobile)")
+                setRequestProperty("Accept", "image/*,*/*;q=0.8")
             }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                return null to "HTTP $code"
+            }
+
             conn.inputStream.use { input ->
                 outFile.parentFile?.mkdirs()
                 outFile.outputStream().use { output -> input.copyTo(output) }
             }
             conn.disconnect()
-            BitmapFactory.decodeFile(outFile.absolutePath)
-        } catch (_: Exception) {
-            null
+
+            val opts = BitmapFactory.Options().apply {
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val bmp = BitmapFactory.decodeFile(outFile.absolutePath, opts)
+            if (bmp == null) {
+                outFile.delete()
+                null to "Decode failed (not raw image)"
+            } else {
+                bmp to "Downloaded (HTTP $code)"
+            }
+        } catch (e: Exception) {
+            null to (e.message ?: "Network error")
         }
     }
 
