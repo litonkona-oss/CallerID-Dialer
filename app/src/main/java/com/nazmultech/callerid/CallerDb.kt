@@ -8,11 +8,12 @@ import android.database.sqlite.SQLiteOpenHelper
 data class CallerEntry(
     val phoneKey: String,
     val rawPhone: String,
-    val name: String
+    val name: String,
+    val isBookmarked: Boolean = false
 )
 
 class CallerSqliteHelper(context: Context) :
-    SQLiteOpenHelper(context, "caller_data.db", null, 2) {
+    SQLiteOpenHelper(context, "caller_data.db", null, 3) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -20,16 +21,25 @@ class CallerSqliteHelper(context: Context) :
             CREATE TABLE callers (
                 phone_key TEXT PRIMARY KEY,
                 raw_phone TEXT NOT NULL,
-                name TEXT NOT NULL
+                name TEXT NOT NULL,
+                is_bookmarked INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_callers_name ON callers(name)")
+        db.execSQL("CREATE INDEX idx_callers_bookmark ON callers(is_bookmarked)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS callers")
-        onCreate(db)
+        if (oldVersion < 3) {
+            try {
+                db.execSQL("ALTER TABLE callers ADD COLUMN is_bookmarked INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("CREATE INDEX IF NOT EXISTS idx_callers_bookmark ON callers(is_bookmarked)")
+            } catch (_: Exception) {
+                db.execSQL("DROP TABLE IF EXISTS callers")
+                onCreate(db)
+            }
+        }
     }
 }
 
@@ -48,9 +58,28 @@ object CallerDb {
         return if (digits.length > 10) digits.takeLast(10) else digits
     }
 
+    fun ensureBundledAssetsImported(context: Context): Int {
+        if (count(context) > 0) return 0
+        return try {
+            val text = context.assets.open("caller_data.txt")
+                .bufferedReader(Charsets.UTF_8)
+                .use { it.readText() }
+            importFromText(context, text, replaceExisting = false)
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     fun importFromText(context: Context, content: String, replaceExisting: Boolean = true): Int {
         val database = db(context)
         var imported = 0
+
+        val existingBookmarks = mutableSetOf<String>()
+        if (replaceExisting) {
+            database.rawQuery("SELECT phone_key FROM callers WHERE is_bookmarked = 1", null).use { c ->
+                while (c.moveToNext()) existingBookmarks.add(c.getString(0))
+            }
+        }
 
         database.beginTransaction()
         try {
@@ -66,10 +95,12 @@ object CallerDb {
                         val key = normalize(rawPhone)
                         val name = parts[1].trim()
                         if (key.isNotEmpty() && name.isNotEmpty()) {
+                            val bookmarkFlag = if (existingBookmarks.contains(key)) 1 else 0
                             val values = ContentValues().apply {
                                 put("phone_key", key)
                                 put("raw_phone", rawPhone)
                                 put("name", name)
+                                put("is_bookmarked", bookmarkFlag)
                             }
                             database.insertWithOnConflict(
                                 "callers",
@@ -89,24 +120,31 @@ object CallerDb {
         return imported
     }
 
-    fun upsert(context: Context, rawPhone: String, name: String): Boolean {
+    fun upsert(context: Context, rawPhone: String, name: String, bookmark: Boolean = false): Boolean {
         val cleanPhone = rawPhone.trim()
         val cleanName = name.trim()
         val key = normalize(cleanPhone)
         if (key.isEmpty() || cleanName.isEmpty()) return false
 
+        val existingFlag = if (bookmark) 1 else {
+            db(context).rawQuery(
+                "SELECT is_bookmarked FROM callers WHERE phone_key = ? LIMIT 1",
+                arrayOf(key)
+            ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+        }
+
         val values = ContentValues().apply {
             put("phone_key", key)
             put("raw_phone", cleanPhone)
             put("name", cleanName)
+            put("is_bookmarked", existingFlag)
         }
-        val rowId = db(context).insertWithOnConflict(
+        return db(context).insertWithOnConflict(
             "callers",
             null,
             values,
             SQLiteDatabase.CONFLICT_REPLACE
-        )
-        return rowId != -1L
+        ) != -1L
     }
 
     fun update(context: Context, oldPhoneKey: String, newRawPhone: String, newName: String): Boolean {
@@ -116,6 +154,11 @@ object CallerDb {
         if (newKey.isEmpty() || cleanName.isEmpty()) return false
 
         val database = db(context)
+        val oldBookmark = database.rawQuery(
+            "SELECT is_bookmarked FROM callers WHERE phone_key = ? LIMIT 1",
+            arrayOf(oldPhoneKey)
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
         database.beginTransaction()
         try {
             if (oldPhoneKey != newKey) {
@@ -125,6 +168,7 @@ object CallerDb {
                 put("phone_key", newKey)
                 put("raw_phone", cleanPhone)
                 put("name", cleanName)
+                put("is_bookmarked", oldBookmark)
             }
             database.insertWithOnConflict(
                 "callers",
@@ -139,9 +183,35 @@ object CallerDb {
         }
     }
 
+    fun setBookmarked(context: Context, phoneKey: String, bookmarked: Boolean): Boolean {
+        val values = ContentValues().apply {
+            put("is_bookmarked", if (bookmarked) 1 else 0)
+        }
+        return db(context).update("callers", values, "phone_key = ?", arrayOf(phoneKey)) > 0
+    }
+
+    fun getBookmarks(context: Context): List<CallerEntry> {
+        val results = mutableListOf<CallerEntry>()
+        db(context).rawQuery(
+            "SELECT phone_key, raw_phone, name, is_bookmarked FROM callers WHERE is_bookmarked = 1 ORDER BY name ASC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                results.add(
+                    CallerEntry(
+                        phoneKey = c.getString(0),
+                        rawPhone = c.getString(1),
+                        name = c.getString(2),
+                        isBookmarked = c.getInt(3) == 1
+                    )
+                )
+            }
+        }
+        return results
+    }
+
     fun delete(context: Context, phoneKey: String): Boolean {
-        val deleted = db(context).delete("callers", "phone_key = ?", arrayOf(phoneKey))
-        return deleted > 0
+        return db(context).delete("callers", "phone_key = ?", arrayOf(phoneKey)) > 0
     }
 
     fun lookup(context: Context, rawNumber: String?): String? {
@@ -149,12 +219,11 @@ object CallerDb {
         val key = normalize(rawNumber)
         if (key.isEmpty()) return null
 
-        val cursor = db(context).rawQuery(
+        db(context).rawQuery(
             "SELECT name FROM callers WHERE phone_key = ? LIMIT 1",
             arrayOf(key)
-        )
-        cursor.use {
-            return if (it.moveToFirst()) it.getString(0) else null
+        ).use { c ->
+            return if (c.moveToFirst()) c.getString(0) else null
         }
     }
 
@@ -183,22 +252,22 @@ object CallerDb {
         }
 
         val sql = """
-            SELECT phone_key, raw_phone, name
+            SELECT phone_key, raw_phone, name, is_bookmarked
             FROM callers
             WHERE ${clauses.joinToString(" AND ")}
-            ORDER BY name ASC
+            ORDER BY is_bookmarked DESC, name ASC
             LIMIT 100
         """.trimIndent()
 
         val results = mutableListOf<CallerEntry>()
-        val cursor = db(context).rawQuery(sql, args.toTypedArray())
-        cursor.use {
-            while (it.moveToNext()) {
+        db(context).rawQuery(sql, args.toTypedArray()).use { c ->
+            while (c.moveToNext()) {
                 results.add(
                     CallerEntry(
-                        phoneKey = it.getString(0),
-                        rawPhone = it.getString(1),
-                        name = it.getString(2)
+                        phoneKey = c.getString(0),
+                        rawPhone = c.getString(1),
+                        name = c.getString(2),
+                        isBookmarked = c.getInt(3) == 1
                     )
                 )
             }
@@ -207,9 +276,8 @@ object CallerDb {
     }
 
     fun count(context: Context): Int {
-        val cursor = db(context).rawQuery("SELECT COUNT(*) FROM callers", null)
-        cursor.use {
-            return if (it.moveToFirst()) it.getInt(0) else 0
+        db(context).rawQuery("SELECT COUNT(*) FROM callers", null).use { c ->
+            return if (c.moveToFirst()) c.getInt(0) else 0
         }
     }
 }
