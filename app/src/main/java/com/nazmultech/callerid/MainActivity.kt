@@ -2,6 +2,8 @@ package com.nazmultech.callerid
 
 import android.Manifest
 import android.app.role.RoleManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -366,6 +368,7 @@ class MainActivity : AppCompatActivity() {
 
             val (frame, avatarView) = AvatarLoader.create3DFrame(this, sizePx = 156, accentHex = accentHex)
             AvatarLoader.loadInto(this, entry.photoUrl, avatarView)
+            attachUrlPopup(frame, entry.name, entry.photoUrl)
 
             val infoCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -421,6 +424,29 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun attachUrlPopup(frame: View, title: String, photoUrl: String) {
+        frame.isClickable = true
+        frame.isFocusable = true
+        frame.setOnClickListener {
+            val shownUrl = if (photoUrl.isBlank()) "(No URL saved for this contact)" else photoUrl
+            AlertDialog.Builder(this)
+                .setTitle(title)
+                .setMessage(shownUrl)
+                .setPositiveButton("Copy") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("Photo URL", shownUrl))
+                    Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton("Open in Chrome") { _, _ ->
+                    if (AvatarLoader.isValidHttpUrl(shownUrl)) {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(shownUrl)))
+                    }
+                }
+                .setNeutralButton("Close", null)
+                .show()
+        }
+    }
+
     private fun updatePagerUi() {
         val totalPages = if (totalMatches == 0) 0 else ceil(totalMatches.toDouble() / pageSize).toInt()
         val shownPage = if (totalPages == 0) 0 else currentPage + 1
@@ -470,6 +496,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 112, accentHex = accentHex)
                 AvatarLoader.loadInto(this, entry.photoUrl, avatar)
+                attachUrlPopup(frame, entry.name, entry.photoUrl)
 
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -604,6 +631,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 104, accentHex = accentHex)
                 AvatarLoader.loadInto(this, entry?.photoUrl, avatar)
+                attachUrlPopup(frame, item.resolvedName, entry?.photoUrl.orEmpty())
 
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
