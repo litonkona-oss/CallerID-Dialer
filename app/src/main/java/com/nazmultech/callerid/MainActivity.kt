@@ -23,6 +23,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlin.math.ceil
 
 class MainActivity : AppCompatActivity() {
@@ -163,23 +167,30 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 10, 0, 0)
         }
         val addBtn = makeActionBtn("+ Add", "#D97706").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 4 }
             setOnClickListener { showAddOrEditDialog(existing = null) }
         }
         val bookmarkBtn = makeActionBtn("Bookmarks", "#EAB308").apply {
             setTextColor(Color.parseColor("#0F172A"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 6; rightMargin = 6
+                leftMargin = 4; rightMargin = 4
             }
             setOnClickListener { showBookmarksPopupCard() }
         }
         val historyBtn = makeActionBtn("History", "#DB2777").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 4; rightMargin = 4
+            }
             setOnClickListener { showHistoryPopupCard() }
+        }
+        val explorerBtn = makeActionBtn("Explorer", "#0D9488").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 4 }
+            setOnClickListener { showHistoryExplorerDialog() }
         }
         row2.addView(addBtn)
         row2.addView(bookmarkBtn)
         row2.addView(historyBtn)
+        row2.addView(explorerBtn)
 
         searchInput = EditText(this).apply {
             hint = "Multiple words (name / number)..."
@@ -260,6 +271,179 @@ class MainActivity : AppCompatActivity() {
                 }
             }.start()
         }
+    }
+
+    private fun showHistoryExplorerDialog() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            ensurePermissions()
+            Toast.makeText(this, "Grant Call Log permission first", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+        val calNow = Calendar.getInstance()
+        val endStr = dateFmt.format(calNow.time)
+        calNow.add(Calendar.DAY_OF_MONTH, -7)
+        val startStr = dateFmt.format(calNow.time)
+
+        val form = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 24, 36, 12)
+        }
+        val fromInput = EditText(this).apply {
+            hint = "Start date (YYYY-MM-DD)"
+            setText(startStr)
+        }
+        val toInput = EditText(this).apply {
+            hint = "End date (YYYY-MM-DD)"
+            setText(endStr)
+        }
+        val minSecInput = EditText(this).apply {
+            hint = "Min calling time in seconds (e.g. 30)"
+            setText("0")
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        }
+        form.addView(fromInput)
+        form.addView(toInput)
+        form.addView(minSecInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Call History Explorer")
+            .setView(form)
+            .setPositiveButton("Show List") { _, _ ->
+                val startDay = parseDateStartMs(fromInput.text.toString().trim(), dateFmt)
+                val endDay = parseDateEndMs(toInput.text.toString().trim(), dateFmt)
+                if (startDay == null || endDay == null) {
+                    Toast.makeText(this, "Use YYYY-MM-DD date format", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val minSec = minSecInput.text.toString().trim().toLongOrNull() ?: 0L
+                val items = CallHistoryHelper.explore(this, startDay, endDay, minSec)
+                showExplorerResultsPopup(
+                    title = "Explorer (${items.size}) • ≥${minSec}s",
+                    subtitle = "${fromInput.text.toString().trim()} to ${toInput.text.toString().trim()}",
+                    items = items
+                )
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun parseDateStartMs(value: String, fmt: SimpleDateFormat): Long? {
+        val date: Date = try {
+            fmt.parse(value) ?: return null
+        } catch (_: Exception) {
+            return null
+        }
+        return Calendar.getInstance().apply {
+            time = date
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    private fun parseDateEndMs(value: String, fmt: SimpleDateFormat): Long? {
+        val date: Date = try {
+            fmt.parse(value) ?: return null
+        } catch (_: Exception) {
+            return null
+        }
+        return Calendar.getInstance().apply {
+            time = date
+            set(Calendar.HOUR_OF_DAY, 23)
+            set(Calendar.MINUTE, 59)
+            set(Calendar.SECOND, 59)
+            set(Calendar.MILLISECOND, 999)
+        }.timeInMillis
+    }
+
+    private fun showExplorerResultsPopup(
+        title: String,
+        subtitle: String,
+        items: List<CallHistoryItem>
+    ) {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 24, 24, 24)
+            background = makeCardBg("#FFFFFF", "#0D9488", radius = 28f)
+        }
+        card.addView(TextView(this).apply {
+            text = title
+            textSize = 20f
+            setTextColor(Color.parseColor("#0F172A"))
+        })
+        card.addView(TextView(this).apply {
+            text = subtitle
+            textSize = 13f
+            setTextColor(Color.parseColor("#475569"))
+            setPadding(0, 4, 0, 14)
+        })
+
+        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = ScrollView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 950)
+            addView(listBox)
+        }
+        val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
+
+        if (items.isEmpty()) {
+            listBox.addView(TextView(this).apply {
+                text = "No calls matched this date range & duration."
+                setTextColor(Color.DKGRAY)
+            })
+        } else {
+            items.forEachIndexed { idx, item ->
+                val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
+                val entry = CallerDb.lookup(this, item.number)
+                val resolvedPhoto = AvatarLoader.resolveUrl(entry?.photoUrl)
+                val rowCard = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(18, 14, 18, 14)
+                    background = makeCardBg(bgHex, accentHex, radius = 20f)
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply { bottomMargin = 12 }
+                }
+                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 104, accentHex = accentHex)
+                AvatarLoader.loadInto(this, resolvedPhoto, avatar)
+                openUrlOnClick(frame, resolvedPhoto)
+
+                val col = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        leftMargin = 14
+                    }
+                }
+                col.addView(TextView(this).apply {
+                    text = "${item.resolvedName} (${item.number})\n" +
+                        "${item.typeLabel} • ${CallHistoryHelper.formatDuration(item.durationSec)}\n" +
+                        item.timeLabel
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#0F172A"))
+                })
+                val actions = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, 8, 0, 0)
+                }
+                actions.addView(makeEqualBtn("Call", "#16A34A").apply {
+                    setOnClickListener { dialog.dismiss(); placeCall(item.number) }
+                })
+                actions.addView(makeEqualBtn("SMS", "#2563EB", isLast = true).apply {
+                    setOnClickListener { dialog.dismiss(); openSms(item.number) }
+                })
+                col.addView(actions)
+                rowCard.addView(frame)
+                rowCard.addView(col)
+                listBox.addView(rowCard)
+            }
+        }
+
+        card.addView(scroll)
+        dialog.show()
     }
 
     private fun showProgress(label: String, pct: Int) {
@@ -558,7 +742,7 @@ class MainActivity : AppCompatActivity() {
             setText(existing?.rawPhone.orEmpty())
         }
         val photoField = EditText(this).apply {
-            hint = "Photo URL (default: kona.jpg)"
+            hint = "Photo URL (default: user.jpg)"
             setText(existing?.photoUrl.orEmpty())
         }
         box.addView(nameField)
@@ -597,79 +781,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val items = CallHistoryHelper.loadRecent(this)
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
-            background = makeCardBg("#FFFFFF", "#2563EB", radius = 28f)
-        }
-        card.addView(TextView(this).apply {
-            text = "Call History Popup"
-            textSize = 20f
-            setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, 14)
-        })
-
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 950)
-            addView(listBox)
-        }
-        val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
-
-        if (items.isEmpty()) {
-            listBox.addView(TextView(this).apply {
-                text = "No call history found."
-                setTextColor(Color.DKGRAY)
-            })
-        } else {
-            items.forEachIndexed { idx, item ->
-                val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
-                val entry = CallerDb.lookup(this, item.number)
-                val resolvedPhoto = AvatarLoader.resolveUrl(entry?.photoUrl)
-                val rowCard = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(18, 14, 18, 14)
-                    background = makeCardBg(bgHex, accentHex, radius = 20f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = 12 }
-                }
-                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 104, accentHex = accentHex)
-                AvatarLoader.loadInto(this, resolvedPhoto, avatar)
-                openUrlOnClick(frame, resolvedPhoto)
-
-                val col = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        leftMargin = 14
-                    }
-                }
-                col.addView(TextView(this).apply {
-                    text = "${item.resolvedName} (${item.number})\n${item.typeLabel} • ${item.timeLabel}"
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#0F172A"))
-                })
-                val actions = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 8, 0, 0)
-                }
-                actions.addView(makeEqualBtn("Call", "#16A34A").apply {
-                    setOnClickListener { dialog.dismiss(); placeCall(item.number) }
-                })
-                actions.addView(makeEqualBtn("SMS", "#2563EB", isLast = true).apply {
-                    setOnClickListener { dialog.dismiss(); openSms(item.number) }
-                })
-                col.addView(actions)
-                rowCard.addView(frame)
-                rowCard.addView(col)
-                listBox.addView(rowCard)
-            }
-        }
-
-        card.addView(scroll)
-        dialog.show()
+        showExplorerResultsPopup(
+            title = "Call History Popup",
+            subtitle = "Recent ${items.size} calls",
+            items = items
+        )
     }
 
     private fun placeCall(number: String) {
@@ -706,6 +822,8 @@ class MainActivity : AppCompatActivity() {
     private fun makeActionBtn(label: String, colorHex: String): Button {
         return Button(this).apply {
             text = label
+            textSize = 12f
+            isAllCaps = false
             setTextColor(Color.WHITE)
             background = makeCardBg(colorHex, colorHex, radius = 18f)
         }
