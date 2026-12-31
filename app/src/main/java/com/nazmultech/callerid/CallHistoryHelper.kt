@@ -1,13 +1,12 @@
 package com.nazmultech.callerid
 
-import android.content.ContentUris
 import android.content.Context
 import android.provider.CallLog
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-data class HistoryItem(
+data class CallHistoryItem(
     val id: Long,
     val number: String,
     val resolvedName: String,
@@ -17,57 +16,69 @@ data class HistoryItem(
 
 object CallHistoryHelper {
 
-    fun loadRecent(context: Context, limit: Int = 50): List<HistoryItem> {
-        val list = mutableListOf<HistoryItem>()
-        val fmt = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
+    fun loadRecent(context: Context, limit: Int = 50): List<CallHistoryItem> {
+        val list = mutableListOf<CallHistoryItem>()
+        val projection = arrayOf(
+            CallLog.Calls._ID,
+            CallLog.Calls.NUMBER,
+            CallLog.Calls.CACHED_NAME,
+            CallLog.Calls.TYPE,
+            CallLog.Calls.DATE
+        )
 
-        val cursor = context.contentResolver.query(
-            CallLog.Calls.CONTENT_URI,
-            arrayOf(
-                CallLog.Calls._ID,
-                CallLog.Calls.NUMBER,
-                CallLog.Calls.CACHED_NAME,
-                CallLog.Calls.TYPE,
-                CallLog.Calls.DATE
-            ),
-            null,
-            null,
-            "${CallLog.Calls.DATE} DESC"
-        ) ?: return emptyList()
+        val cursor = try {
+            context.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${CallLog.Calls.DATE} DESC"
+            )
+        } catch (_: SecurityException) {
+            null
+        }
 
-        cursor.use {
-            val idIdx = it.getColumnIndex(CallLog.Calls._ID)
-            val numIdx = it.getColumnIndex(CallLog.Calls.NUMBER)
-            val cachedIdx = it.getColumnIndex(CallLog.Calls.CACHED_NAME)
-            val typeIdx = it.getColumnIndex(CallLog.Calls.TYPE)
-            val dateIdx = it.getColumnIndex(CallLog.Calls.DATE)
+        cursor?.use { c ->
+            val idIdx = c.getColumnIndex(CallLog.Calls._ID)
+            val numIdx = c.getColumnIndex(CallLog.Calls.NUMBER)
+            val nameIdx = c.getColumnIndex(CallLog.Calls.CACHED_NAME)
+            val typeIdx = c.getColumnIndex(CallLog.Calls.TYPE)
+            val dateIdx = c.getColumnIndex(CallLog.Calls.DATE)
 
-            while (it.moveToNext() && list.size < limit) {
-                val id = if (idIdx >= 0) it.getLong(idIdx) else -1L
-                val number = if (numIdx >= 0) (it.getString(numIdx) ?: "Unknown") else "Unknown"
-                val cached = if (cachedIdx >= 0) it.getString(cachedIdx) else null
-                val type = if (typeIdx >= 0) it.getInt(typeIdx) else 0
-                val dateMs = if (dateIdx >= 0) it.getLong(dateIdx) else 0L
+            val fmt = SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault())
 
-                val name = CallerDb.lookup(context, number)
-                    ?: cached?.takeIf { s -> s.isNotBlank() }
-                    ?: "Unknown Caller"
+            while (c.moveToNext() && list.size < limit) {
+                val id = if (idIdx >= 0) c.getLong(idIdx) else -1L
+                val number = if (numIdx >= 0) c.getString(numIdx).orEmpty() else ""
+                val cachedName = if (nameIdx >= 0) c.getString(nameIdx).orEmpty() else ""
+                val typeCode = if (typeIdx >= 0) c.getInt(typeIdx) else 0
+                val dateMs = if (dateIdx >= 0) c.getLong(dateIdx) else 0L
 
-                val typeLabel = when (type) {
-                    CallLog.Calls.INCOMING_TYPE -> "Incoming"
-                    CallLog.Calls.OUTGOING_TYPE -> "Outgoing"
-                    CallLog.Calls.MISSED_TYPE -> "Missed"
-                    CallLog.Calls.REJECTED_TYPE -> "Rejected"
-                    else -> "Call"
+                val dbName = CallerDb.lookup(context, number)?.name.orEmpty()
+                val resolvedName = when {
+                    dbName.isNotBlank() -> dbName
+                    cachedName.isNotBlank() -> cachedName
+                    number.isNotBlank() -> number
+                    else -> "Unknown"
                 }
 
+                val typeLabel = when (typeCode) {
+                    CallLog.Calls.INCOMING_TYPE -> "INCOMING"
+                    CallLog.Calls.OUTGOING_TYPE -> "OUTGOING"
+                    CallLog.Calls.MISSED_TYPE -> "MISSED"
+                    CallLog.Calls.REJECTED_TYPE -> "REJECTED"
+                    else -> "CALL"
+                }
+
+                val timeLabel = if (dateMs > 0L) fmt.format(Date(dateMs)) else ""
+
                 list.add(
-                    HistoryItem(
+                    CallHistoryItem(
                         id = id,
                         number = number,
-                        resolvedName = name,
+                        resolvedName = resolvedName,
                         typeLabel = typeLabel,
-                        timeLabel = if (dateMs > 0) fmt.format(Date(dateMs)) else ""
+                        timeLabel = timeLabel
                     )
                 )
             }
@@ -76,8 +87,15 @@ object CallHistoryHelper {
     }
 
     fun deleteEntry(context: Context, id: Long): Boolean {
-        if (id < 0) return false
-        val uri = ContentUris.withAppendedId(CallLog.Calls.CONTENT_URI, id)
-        return context.contentResolver.delete(uri, null, null) > 0
+        if (id < 0L) return false
+        return try {
+            context.contentResolver.delete(
+                CallLog.Calls.CONTENT_URI,
+                "${CallLog.Calls._ID} = ?",
+                arrayOf(id.toString())
+            ) > 0
+        } catch (_: Exception) {
+            false
+        }
     }
 }
