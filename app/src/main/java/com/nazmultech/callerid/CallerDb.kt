@@ -16,6 +16,8 @@ data class CallerEntry(
 data class ImportResult(
     val ok: Boolean,
     val importedCount: Int,
+    val skippedDuplicateCount: Int = 0,
+    val skippedBlankCount: Int = 0,
     val message: String
 )
 
@@ -114,13 +116,13 @@ object CallerDb {
                                 put("photo_url", photoUrl)
                                 put("is_bookmarked", 0)
                             }
-                            database.insertWithOnConflict(
+                            val res = database.insertWithOnConflict(
                                 "callers",
                                 null,
                                 values,
-                                SQLiteDatabase.CONFLICT_REPLACE
+                                SQLiteDatabase.CONFLICT_IGNORE
                             )
-                            imported++
+                            if (res != -1L) imported++
                         }
                     }
                     if (idx % 250 == 0 || idx == lines.lastIndex) {
@@ -145,7 +147,7 @@ object CallerDb {
         val phone = parts[0].trim()
         val name = parts[1].trim()
         if (normalize(phone).length < 6 || name.isEmpty()) return null
-        return Triple(phone, name, "")
+        return Triple(phone, name, AvatarLoader.DEFAULT_AVATAR_URL)
     }
 
     fun mergeImportABC(
@@ -159,46 +161,87 @@ object CallerDb {
             .toList()
 
         if (lines.isEmpty()) {
-            return ImportResult(false, 0, "Selected file is empty.")
+            return ImportResult(false, 0, 0, 0, "Selected file is empty.")
         }
 
         val validRows = mutableListOf<Triple<String, String, String>>()
+        var skippedBlank = 0
+
         for (line in lines) {
-            val parsed = parseABC(line) ?: return ImportResult(
-                false,
-                0,
-                "Invalid format! Every row must be a~b~c (phone~name~image_url)."
-            )
-            validRows.add(parsed)
+            val parts = line.split("~")
+            if (parts.size != 3) {
+                return ImportResult(
+                    false,
+                    0,
+                    0,
+                    0,
+                    "Invalid format! Every row must have 3 parts: a~b~c."
+                )
+            }
+            val phone = parts[0].trim()
+            val name = parts[1].trim()
+            val photoUrl = parts[2].trim()
+
+            if (normalize(phone).length < 6 || !AvatarLoader.isValidHttpUrl(photoUrl)) {
+                return ImportResult(
+                    false,
+                    0,
+                    0,
+                    0,
+                    "Invalid phone or URL in a~b~c file."
+                )
+            }
+
+            if (name.isEmpty()) {
+                skippedBlank++
+                continue
+            }
+
+            validRows.add(Triple(phone, name, photoUrl))
+        }
+
+        if (validRows.isEmpty()) {
+            return ImportResult(false, 0, 0, skippedBlank, "No named contacts found to import.")
         }
 
         val database = db(context)
-        val existingBookmarks = mutableSetOf<String>()
-        database.rawQuery("SELECT phone_key FROM callers WHERE is_bookmarked = 1", null).use { c ->
-            while (c.moveToNext()) existingBookmarks.add(c.getString(0))
+        val existingKeys = mutableSetOf<String>()
+        database.rawQuery("SELECT phone_key FROM callers", null).use { c ->
+            while (c.moveToNext()) existingKeys.add(c.getString(0))
         }
 
         var imported = 0
+        var skippedDuplicates = 0
         val total = validRows.size
 
         database.beginTransaction()
         try {
             validRows.forEachIndexed { idx, (rawPhone, name, photoUrl) ->
                 val key = normalize(rawPhone)
-                val values = ContentValues().apply {
-                    put("phone_key", key)
-                    put("raw_phone", rawPhone)
-                    put("name", name)
-                    put("photo_url", photoUrl)
-                    put("is_bookmarked", if (existingBookmarks.contains(key)) 1 else 0)
+                if (existingKeys.contains(key)) {
+                    skippedDuplicates++
+                } else {
+                    val values = ContentValues().apply {
+                        put("phone_key", key)
+                        put("raw_phone", rawPhone)
+                        put("name", name)
+                        put("photo_url", photoUrl)
+                        put("is_bookmarked", 0)
+                    }
+                    val res = database.insertWithOnConflict(
+                        "callers",
+                        null,
+                        values,
+                        SQLiteDatabase.CONFLICT_IGNORE
+                    )
+                    if (res != -1L) {
+                        existingKeys.add(key)
+                        imported++
+                    } else {
+                        skippedDuplicates++
+                    }
                 }
-                database.insertWithOnConflict(
-                    "callers",
-                    null,
-                    values,
-                    SQLiteDatabase.CONFLICT_REPLACE
-                )
-                imported++
+
                 if (idx % 200 == 0 || idx == validRows.lastIndex) {
                     onProgress(idx + 1, total)
                 }
@@ -208,7 +251,8 @@ object CallerDb {
             database.endTransaction()
         }
 
-        return ImportResult(true, imported, "Merged $imported contacts (a~b~c).")
+        val msg = "Imported $imported new contacts (skipped $skippedDuplicates duplicates, $skippedBlank blank)."
+        return ImportResult(true, imported, skippedDuplicates, skippedBlank, msg)
     }
 
     fun upsert(
@@ -220,7 +264,7 @@ object CallerDb {
     ): Boolean {
         val cleanPhone = rawPhone.trim()
         val cleanName = name.trim()
-        val cleanUrl = photoUrl.trim()
+        val cleanUrl = AvatarLoader.resolveUrl(photoUrl)
         val key = normalize(cleanPhone)
         if (key.isEmpty() || cleanName.isEmpty()) return false
 
@@ -255,7 +299,7 @@ object CallerDb {
     ): Boolean {
         val cleanPhone = newRawPhone.trim()
         val cleanName = newName.trim()
-        val cleanUrl = newPhotoUrl.trim()
+        val cleanUrl = AvatarLoader.resolveUrl(newPhotoUrl)
         val newKey = normalize(cleanPhone)
         if (newKey.isEmpty() || cleanName.isEmpty()) return false
 
