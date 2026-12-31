@@ -44,7 +44,9 @@ class MyInCallService : InCallService() {
         val matchedName = CallerDb.lookup(this, number) ?: "Unknown Caller"
 
         val intent = Intent(this, CallActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("caller_number", number)
             putExtra("caller_name", matchedName)
         }
