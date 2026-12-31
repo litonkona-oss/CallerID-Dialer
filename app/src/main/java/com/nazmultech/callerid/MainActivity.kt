@@ -113,8 +113,8 @@ class MainActivity : AppCompatActivity() {
             background = makeCardBg("#2563EB", "#1D4ED8", radius = 28f)
         }
         headerCard.addView(TextView(this).apply {
-            text = "CallerID Dialer Pro"
-            textSize = 22f
+            text = "Nazmul's Smart Caller Tool"
+            textSize = 21f
             setTextColor(Color.WHITE)
         })
         statusText = TextView(this).apply {
@@ -279,6 +279,21 @@ class MainActivity : AppCompatActivity() {
                 }
             }.start()
         }
+    }
+
+    private fun showContactHistoryPopup(entry: CallerEntry) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
+            ensurePermissions()
+            Toast.makeText(this, "Grant Call Log permission first", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val items = CallHistoryHelper.loadForNumber(this, entry.rawPhone)
+        showExplorerResultsPopup(
+            title = "${entry.name} History (${items.size})",
+            subtitle = entry.rawPhone,
+            items = items
+        )
     }
 
     private fun showHistoryExplorerDialog() {
@@ -605,8 +620,25 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, 4, 0, 0)
             })
 
+            val historyIconBtn = Button(this).apply {
+                text = "🕒"
+                textSize = 14f
+                isAllCaps = false
+                setTextColor(Color.WHITE)
+                background = makeCardBg("#0EA5E9", "#0284C7", radius = 24f)
+                minimumWidth = 0
+                minWidth = 0
+                setPadding(18, 8, 18, 8)
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { leftMargin = 8 }
+                setOnClickListener { showContactHistoryPopup(entry) }
+            }
+
             topRow.addView(frame)
             topRow.addView(infoCol)
+            topRow.addView(historyIconBtn)
 
             val btnRow = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
