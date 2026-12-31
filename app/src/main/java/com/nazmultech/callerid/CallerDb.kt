@@ -9,11 +9,18 @@ data class CallerEntry(
     val phoneKey: String,
     val rawPhone: String,
     val name: String,
+    val photoUrl: String = "",
     val isBookmarked: Boolean = false
 )
 
+data class ImportResult(
+    val ok: Boolean,
+    val importedCount: Int,
+    val message: String
+)
+
 class CallerSqliteHelper(context: Context) :
-    SQLiteOpenHelper(context, "caller_data.db", null, 3) {
+    SQLiteOpenHelper(context, "caller_data.db", null, 4) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -22,6 +29,7 @@ class CallerSqliteHelper(context: Context) :
                 phone_key TEXT PRIMARY KEY,
                 raw_phone TEXT NOT NULL,
                 name TEXT NOT NULL,
+                photo_url TEXT NOT NULL DEFAULT '',
                 is_bookmarked INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
@@ -34,12 +42,19 @@ class CallerSqliteHelper(context: Context) :
         if (oldVersion < 3) {
             try {
                 db.execSQL("ALTER TABLE callers ADD COLUMN is_bookmarked INTEGER NOT NULL DEFAULT 0")
-                db.execSQL("CREATE INDEX IF NOT EXISTS idx_callers_bookmark ON callers(is_bookmarked)")
+            } catch (_: Exception) {
+            }
+        }
+        if (oldVersion < 4) {
+            try {
+                db.execSQL("ALTER TABLE callers ADD COLUMN photo_url TEXT NOT NULL DEFAULT ''")
             } catch (_: Exception) {
                 db.execSQL("DROP TABLE IF EXISTS callers")
                 onCreate(db)
             }
         }
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_callers_name ON callers(name)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_callers_bookmark ON callers(is_bookmarked)")
     }
 }
 
@@ -58,49 +73,46 @@ object CallerDb {
         return if (digits.length > 10) digits.takeLast(10) else digits
     }
 
-    fun ensureBundledAssetsImported(context: Context): Int {
-        if (count(context) > 0) return 0
-        return try {
-            val text = context.assets.open("caller_data.txt")
-                .bufferedReader(Charsets.UTF_8)
-                .use { it.readText() }
-            importFromText(context, text, replaceExisting = false)
-        } catch (_: Exception) {
-            0
-        }
+    private fun parseABC(line: String): Triple<String, String, String>? {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) return null
+        val parts = trimmed.split("~")
+        if (parts.size != 3) return null
+        val phone = parts[0].trim()
+        val name = parts[1].trim()
+        val photoUrl = parts[2].trim()
+        if (normalize(phone).length < 6 || name.isEmpty()) return null
+        if (!AvatarLoader.isValidHttpUrl(photoUrl)) return null
+        return Triple(phone, name, photoUrl)
     }
 
-    fun importFromText(context: Context, content: String, replaceExisting: Boolean = true): Int {
-        val database = db(context)
-        var imported = 0
+    fun ensureBundledAssetsImported(
+        context: Context,
+        onProgress: (processedLines: Int, totalLines: Int) -> Unit = { _, _ -> }
+    ): Int {
+        if (count(context) > 0) return 0
+        return try {
+            val lines = context.assets.open("caller_data.txt")
+                .bufferedReader(Charsets.UTF_8)
+                .readLines()
+            val total = lines.size.coerceAtLeast(1)
+            val database = db(context)
+            var imported = 0
 
-        val existingBookmarks = mutableSetOf<String>()
-        if (replaceExisting) {
-            database.rawQuery("SELECT phone_key FROM callers WHERE is_bookmarked = 1", null).use { c ->
-                while (c.moveToNext()) existingBookmarks.add(c.getString(0))
-            }
-        }
-
-        database.beginTransaction()
-        try {
-            if (replaceExisting) {
-                database.delete("callers", null, null)
-            }
-            content.lineSequence().forEach { line ->
-                val trimmed = line.trim()
-                if (trimmed.contains("~")) {
-                    val parts = trimmed.split("~", limit = 2)
-                    if (parts.size == 2) {
-                        val rawPhone = parts[0].trim()
+            database.beginTransaction()
+            try {
+                lines.forEachIndexed { idx, line ->
+                    val parsed = parseABC(line) ?: parseFallbackAB(line)
+                    if (parsed != null) {
+                        val (rawPhone, name, photoUrl) = parsed
                         val key = normalize(rawPhone)
-                        val name = parts[1].trim()
-                        if (key.isNotEmpty() && name.isNotEmpty()) {
-                            val bookmarkFlag = if (existingBookmarks.contains(key)) 1 else 0
+                        if (key.isNotEmpty()) {
                             val values = ContentValues().apply {
                                 put("phone_key", key)
                                 put("raw_phone", rawPhone)
                                 put("name", name)
-                                put("is_bookmarked", bookmarkFlag)
+                                put("photo_url", photoUrl)
+                                put("is_bookmarked", 0)
                             }
                             database.insertWithOnConflict(
                                 "callers",
@@ -111,18 +123,104 @@ object CallerDb {
                             imported++
                         }
                     }
+                    if (idx % 250 == 0 || idx == lines.lastIndex) {
+                        onProgress(idx + 1, total)
+                    }
+                }
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+            }
+            imported
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    private fun parseFallbackAB(line: String): Triple<String, String, String>? {
+        val trimmed = line.trim()
+        if (!trimmed.contains("~")) return null
+        val parts = trimmed.split("~", limit = 2)
+        if (parts.size != 2) return null
+        val phone = parts[0].trim()
+        val name = parts[1].trim()
+        if (normalize(phone).length < 6 || name.isEmpty()) return null
+        return Triple(phone, name, "")
+    }
+
+    fun mergeImportABC(
+        context: Context,
+        content: String,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): ImportResult {
+        val lines = content.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .toList()
+
+        if (lines.isEmpty()) {
+            return ImportResult(false, 0, "Selected file is empty.")
+        }
+
+        val validRows = mutableListOf<Triple<String, String, String>>()
+        for (line in lines) {
+            val parsed = parseABC(line) ?: return ImportResult(
+                false,
+                0,
+                "Invalid format! Every row must be a~b~c (phone~name~image_url)."
+            )
+            validRows.add(parsed)
+        }
+
+        val database = db(context)
+        val existingBookmarks = mutableSetOf<String>()
+        database.rawQuery("SELECT phone_key FROM callers WHERE is_bookmarked = 1", null).use { c ->
+            while (c.moveToNext()) existingBookmarks.add(c.getString(0))
+        }
+
+        var imported = 0
+        val total = validRows.size
+
+        database.beginTransaction()
+        try {
+            validRows.forEachIndexed { idx, (rawPhone, name, photoUrl) ->
+                val key = normalize(rawPhone)
+                val values = ContentValues().apply {
+                    put("phone_key", key)
+                    put("raw_phone", rawPhone)
+                    put("name", name)
+                    put("photo_url", photoUrl)
+                    put("is_bookmarked", if (existingBookmarks.contains(key)) 1 else 0)
+                }
+                database.insertWithOnConflict(
+                    "callers",
+                    null,
+                    values,
+                    SQLiteDatabase.CONFLICT_REPLACE
+                )
+                imported++
+                if (idx % 200 == 0 || idx == validRows.lastIndex) {
+                    onProgress(idx + 1, total)
                 }
             }
             database.setTransactionSuccessful()
         } finally {
             database.endTransaction()
         }
-        return imported
+
+        return ImportResult(true, imported, "Merged $imported contacts (a~b~c).")
     }
 
-    fun upsert(context: Context, rawPhone: String, name: String, bookmark: Boolean = false): Boolean {
+    fun upsert(
+        context: Context,
+        rawPhone: String,
+        name: String,
+        photoUrl: String = "",
+        bookmark: Boolean = false
+    ): Boolean {
         val cleanPhone = rawPhone.trim()
         val cleanName = name.trim()
+        val cleanUrl = photoUrl.trim()
         val key = normalize(cleanPhone)
         if (key.isEmpty() || cleanName.isEmpty()) return false
 
@@ -137,6 +235,7 @@ object CallerDb {
             put("phone_key", key)
             put("raw_phone", cleanPhone)
             put("name", cleanName)
+            put("photo_url", cleanUrl)
             put("is_bookmarked", existingFlag)
         }
         return db(context).insertWithOnConflict(
@@ -147,9 +246,16 @@ object CallerDb {
         ) != -1L
     }
 
-    fun update(context: Context, oldPhoneKey: String, newRawPhone: String, newName: String): Boolean {
+    fun update(
+        context: Context,
+        oldPhoneKey: String,
+        newRawPhone: String,
+        newName: String,
+        newPhotoUrl: String
+    ): Boolean {
         val cleanPhone = newRawPhone.trim()
         val cleanName = newName.trim()
+        val cleanUrl = newPhotoUrl.trim()
         val newKey = normalize(cleanPhone)
         if (newKey.isEmpty() || cleanName.isEmpty()) return false
 
@@ -168,6 +274,7 @@ object CallerDb {
                 put("phone_key", newKey)
                 put("raw_phone", cleanPhone)
                 put("name", cleanName)
+                put("photo_url", cleanUrl)
                 put("is_bookmarked", oldBookmark)
             }
             database.insertWithOnConflict(
@@ -193,7 +300,7 @@ object CallerDb {
     fun getBookmarks(context: Context): List<CallerEntry> {
         val results = mutableListOf<CallerEntry>()
         db(context).rawQuery(
-            "SELECT phone_key, raw_phone, name, is_bookmarked FROM callers WHERE is_bookmarked = 1 ORDER BY name ASC",
+            "SELECT phone_key, raw_phone, name, photo_url, is_bookmarked FROM callers WHERE is_bookmarked = 1 ORDER BY name ASC",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -202,7 +309,8 @@ object CallerDb {
                         phoneKey = c.getString(0),
                         rawPhone = c.getString(1),
                         name = c.getString(2),
-                        isBookmarked = c.getInt(3) == 1
+                        photoUrl = c.getString(3) ?: "",
+                        isBookmarked = c.getInt(4) == 1
                     )
                 )
             }
@@ -214,25 +322,38 @@ object CallerDb {
         return db(context).delete("callers", "phone_key = ?", arrayOf(phoneKey)) > 0
     }
 
-    fun lookup(context: Context, rawNumber: String?): String? {
+    fun lookup(context: Context, rawNumber: String?): CallerEntry? {
         if (rawNumber.isNullOrBlank()) return null
         val key = normalize(rawNumber)
         if (key.isEmpty()) return null
 
         db(context).rawQuery(
-            "SELECT name FROM callers WHERE phone_key = ? LIMIT 1",
+            "SELECT phone_key, raw_phone, name, photo_url, is_bookmarked FROM callers WHERE phone_key = ? LIMIT 1",
             arrayOf(key)
         ).use { c ->
-            return if (c.moveToFirst()) c.getString(0) else null
+            return if (c.moveToFirst()) {
+                CallerEntry(
+                    phoneKey = c.getString(0),
+                    rawPhone = c.getString(1),
+                    name = c.getString(2),
+                    photoUrl = c.getString(3) ?: "",
+                    isBookmarked = c.getInt(4) == 1
+                )
+            } else null
         }
     }
 
-    fun searchMultiWord(context: Context, query: String): List<CallerEntry> {
+    fun searchMultiWordPaged(
+        context: Context,
+        query: String,
+        page: Int,
+        pageSize: Int = 20
+    ): Pair<List<CallerEntry>, Int> {
         val raw = query.trim()
-        if (raw.isEmpty()) return emptyList()
+        if (raw.isEmpty()) return emptyList<CallerEntry>() to 0
 
         val tokens = raw.lowercase().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        if (tokens.isEmpty()) return emptyList()
+        if (tokens.isEmpty()) return emptyList<CallerEntry>() to 0
 
         val clauses = mutableListOf<String>()
         val args = mutableListOf<String>()
@@ -251,28 +372,39 @@ object CallerDb {
             }
         }
 
+        val whereSql = clauses.joinToString(" AND ")
+        val totalCount = db(context).rawQuery(
+            "SELECT COUNT(*) FROM callers WHERE $whereSql",
+            args.toTypedArray()
+        ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+        val safePage = page.coerceAtLeast(0)
+        val offset = safePage * pageSize
+
         val sql = """
-            SELECT phone_key, raw_phone, name, is_bookmarked
+            SELECT phone_key, raw_phone, name, photo_url, is_bookmarked
             FROM callers
-            WHERE ${clauses.joinToString(" AND ")}
+            WHERE $whereSql
             ORDER BY is_bookmarked DESC, name ASC
-            LIMIT 100
+            LIMIT ? OFFSET ?
         """.trimIndent()
 
+        val pagedArgs = args + listOf(pageSize.toString(), offset.toString())
         val results = mutableListOf<CallerEntry>()
-        db(context).rawQuery(sql, args.toTypedArray()).use { c ->
+        db(context).rawQuery(sql, pagedArgs.toTypedArray()).use { c ->
             while (c.moveToNext()) {
                 results.add(
                     CallerEntry(
                         phoneKey = c.getString(0),
                         rawPhone = c.getString(1),
                         name = c.getString(2),
-                        isBookmarked = c.getInt(3) == 1
+                        photoUrl = c.getString(3) ?: "",
+                        isBookmarked = c.getInt(4) == 1
                     )
                 )
             }
         }
-        return results
+        return results to totalCount
     }
 
     fun count(context: Context): Int {
