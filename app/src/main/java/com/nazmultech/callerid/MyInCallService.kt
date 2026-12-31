@@ -62,7 +62,9 @@ class MyInCallService : InCallService() {
         handleCallState(call, call.state)
 
         val number = call.details.handle?.schemeSpecificPart ?: "Unknown"
-        val matchedName = CallerDb.lookup(this, number) ?: "Unknown Caller"
+        val entry = CallerDb.lookup(this, number)
+        val matchedName = entry?.name ?: "Unknown Caller"
+        val photoUrl = entry?.photoUrl ?: ""
 
         val intent = Intent(this, CallActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -70,6 +72,7 @@ class MyInCallService : InCallService() {
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("caller_number", number)
             putExtra("caller_name", matchedName)
+            putExtra("caller_photo", photoUrl)
         }
         startActivity(intent)
     }
