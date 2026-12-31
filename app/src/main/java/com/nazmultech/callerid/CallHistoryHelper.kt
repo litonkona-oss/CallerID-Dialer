@@ -29,6 +29,24 @@ object CallHistoryHelper {
         )
     }
 
+    fun loadForNumber(context: Context, targetNumber: String, limit: Int = 200): List<CallHistoryItem> {
+        val targetKey = CallerDb.normalize(targetNumber)
+        if (targetKey.isEmpty()) return emptyList()
+
+        val allRecent = queryLogs(
+            context = context,
+            startMs = null,
+            endMs = null,
+            minDurationSec = 0L,
+            namePart = "",
+            limit = 2000
+        )
+
+        return allRecent
+            .filter { CallerDb.normalize(it.number) == targetKey }
+            .take(limit)
+    }
+
     fun explore(
         context: Context,
         startMs: Long,
