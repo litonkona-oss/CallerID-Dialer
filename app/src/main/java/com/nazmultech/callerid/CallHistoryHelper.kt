@@ -24,6 +24,7 @@ object CallHistoryHelper {
             startMs = null,
             endMs = null,
             minDurationSec = 0L,
+            namePart = "",
             limit = limit
         )
     }
@@ -33,6 +34,7 @@ object CallHistoryHelper {
         startMs: Long,
         endMs: Long,
         minDurationSec: Long,
+        namePart: String = "",
         limit: Int = 300
     ): List<CallHistoryItem> {
         val safeStart = minOf(startMs, endMs)
@@ -43,6 +45,7 @@ object CallHistoryHelper {
             startMs = safeStart,
             endMs = safeEnd,
             minDurationSec = safeMinSec,
+            namePart = namePart.trim(),
             limit = limit
         )
     }
@@ -59,6 +62,7 @@ object CallHistoryHelper {
         startMs: Long?,
         endMs: Long?,
         minDurationSec: Long,
+        namePart: String,
         limit: Int
     ): List<CallHistoryItem> {
         val list = mutableListOf<CallHistoryItem>()
@@ -99,6 +103,8 @@ object CallHistoryHelper {
             null
         }
 
+        val needle = namePart.lowercase(Locale.getDefault())
+
         cursor?.use { c ->
             val idIdx = c.getColumnIndex(CallLog.Calls._ID)
             val numIdx = c.getColumnIndex(CallLog.Calls.NUMBER)
@@ -123,6 +129,15 @@ object CallHistoryHelper {
                     cachedName.isNotBlank() -> cachedName
                     number.isNotBlank() -> number
                     else -> "Unknown"
+                }
+
+                if (needle.isNotEmpty()) {
+                    val matchesName = resolvedName.lowercase(Locale.getDefault()).contains(needle)
+                    val matchesDb = dbName.lowercase(Locale.getDefault()).contains(needle)
+                    val matchesCached = cachedName.lowercase(Locale.getDefault()).contains(needle)
+                    if (!matchesName && !matchesDb && !matchesCached) {
+                        continue
+                    }
                 }
 
                 val typeLabel = when (typeCode) {
