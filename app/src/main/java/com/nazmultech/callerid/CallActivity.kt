@@ -1,10 +1,13 @@
 package com.nazmultech.callerid
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.telecom.Call
 import android.telecom.CallAudioState
 import android.view.Gravity
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -15,11 +18,24 @@ class CallActivity : AppCompatActivity() {
     private var isMuted = false
     private var isSpeaker = false
     private var isHeld = false
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setShowWhenLocked(true)
-        setTurnScreenOn(true)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+        )
+
+        acquireScreenWakeLock()
 
         val name = intent.getStringExtra("caller_name") ?: "Unknown Caller"
         val number = intent.getStringExtra("caller_number") ?: ""
@@ -108,6 +124,7 @@ class CallActivity : AppCompatActivity() {
                 } else {
                     call?.disconnect()
                 }
+                releaseWakeLock()
                 finish()
             }
         }
@@ -121,8 +138,43 @@ class CallActivity : AppCompatActivity() {
 
         MyInCallService.onCallStateChanged = { call ->
             if (call == null || call.state == Call.STATE_DISCONNECTED) {
-                runOnUiThread { finish() }
+                runOnUiThread {
+                    releaseWakeLock()
+                    finish()
+                }
             }
         }
+    }
+
+    private fun acquireScreenWakeLock() {
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "CallerID:IncomingWakeLock"
+            )
+            wl.acquire(25_000L)
+            wakeLock = wl
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            wakeLock = null
+        }
+    }
+
+    override fun onDestroy() {
+        releaseWakeLock()
+        super.onDestroy()
     }
 }
