@@ -18,6 +18,8 @@ import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 object AvatarLoader {
+    const val DEFAULT_AVATAR_URL = "https://nazmultech.com/user.jpg"
+
     private val executor = Executors.newFixedThreadPool(4)
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -25,6 +27,11 @@ object AvatarLoader {
         override fun sizeOf(key: String, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
         }
+    }
+
+    fun resolveUrl(url: String?): String {
+        val clean = url?.trim().orEmpty()
+        return if (isValidHttpUrl(clean)) clean else DEFAULT_AVATAR_URL
     }
 
     fun create3DFrame(
@@ -88,22 +95,16 @@ object AvatarLoader {
         imageView: ImageView,
         onResult: ((Boolean, String) -> Unit)? = null
     ) {
-        val cleanUrl = url?.trim().orEmpty()
-        imageView.tag = cleanUrl
-        imageView.setImageResource(android.R.drawable.sym_def_app_icon)
+        val targetUrl = resolveUrl(url)
+        imageView.tag = targetUrl
 
-        if (!isValidHttpUrl(cleanUrl)) {
-            onResult?.invoke(false, "Invalid or empty URL")
-            return
-        }
-
-        memoryCache.get(cleanUrl)?.let { cached ->
+        memoryCache.get(targetUrl)?.let { cached ->
             imageView.setImageBitmap(cached)
             onResult?.invoke(true, "Memory cache")
             return
         }
 
-        val cacheFile = cacheFileFor(context, cleanUrl)
+        val cacheFile = cacheFileFor(context, targetUrl)
         executor.execute {
             var bmp: Bitmap? = null
             var status = "OK"
@@ -118,15 +119,27 @@ object AvatarLoader {
             }
 
             if (bmp == null) {
-                val (downloaded, reason) = downloadBitmap(cleanUrl, cacheFile)
+                val (downloaded, reason) = downloadBitmap(targetUrl, cacheFile)
                 bmp = downloaded
                 status = reason
             }
 
+            if (bmp == null && targetUrl != DEFAULT_AVATAR_URL) {
+                val defaultCache = cacheFileFor(context, DEFAULT_AVATAR_URL)
+                bmp = memoryCache.get(DEFAULT_AVATAR_URL)
+                    ?: if (defaultCache.exists()) BitmapFactory.decodeFile(defaultCache.absolutePath) else null
+                if (bmp == null) {
+                    bmp = downloadBitmap(DEFAULT_AVATAR_URL, defaultCache).first
+                }
+                if (bmp != null) {
+                    memoryCache.put(DEFAULT_AVATAR_URL, bmp)
+                }
+            }
+
             if (bmp != null) {
-                memoryCache.put(cleanUrl, bmp)
+                memoryCache.put(targetUrl, bmp)
                 mainHandler.post {
-                    if (imageView.tag == cleanUrl) {
+                    if (imageView.tag == targetUrl) {
                         imageView.setImageBitmap(bmp)
                     }
                     onResult?.invoke(true, status)
@@ -172,7 +185,7 @@ object AvatarLoader {
             val bmp = BitmapFactory.decodeFile(outFile.absolutePath, opts)
             if (bmp == null) {
                 outFile.delete()
-                null to "Decode failed (not raw image)"
+                null to "Decode failed"
             } else {
                 bmp to "Downloaded (HTTP $code)"
             }
