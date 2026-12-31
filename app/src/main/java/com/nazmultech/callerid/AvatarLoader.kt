@@ -1,0 +1,146 @@
+package com.nazmultech.callerid
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
+import android.os.Handler
+import android.os.Looper
+import android.util.LruCache
+import android.widget.FrameLayout
+import android.widget.ImageView
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.Executors
+
+object AvatarLoader {
+    private val executor = Executors.newFixedThreadPool(4)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private val memoryCache = object : LruCache<String, Bitmap>(128) {
+        override fun sizeOf(key: String, value: Bitmap): Int {
+            return (value.byteCount / 1024).coerceAtLeast(1)
+        }
+    }
+
+    fun create3DFrame(
+        context: Context,
+        sizePx: Int,
+        accentHex: String = "#38BDF8"
+    ): Pair<FrameLayout, ImageView> {
+        val outer = FrameLayout(context).apply {
+            layoutParams = FrameLayout.LayoutParams(sizePx, sizePx)
+            setPadding(8, 8, 8, 8)
+            elevation = 14f
+            translationZ = 8f
+
+            val shadow = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#090D16"))
+            }
+            val rim = GradientDrawable(
+                GradientDrawable.Orientation.TL_BR,
+                intArrayOf(
+                    Color.parseColor("#FFFFFF"),
+                    Color.parseColor(accentHex),
+                    Color.parseColor("#1E293B")
+                )
+            ).apply {
+                shape = GradientDrawable.OVAL
+            }
+            val innerWell = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#1E293B"))
+            }
+
+            background = LayerDrawable(arrayOf(shadow, rim, innerWell)).apply {
+                setLayerInset(1, 0, 0, 4, 4)
+                setLayerInset(2, 6, 6, 10, 10)
+            }
+        }
+
+        val imageView = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: android.view.View, outline: android.graphics.Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            setImageResource(android.R.drawable.sym_def_app_icon)
+        }
+
+        outer.addView(imageView)
+        return outer to imageView
+    }
+
+    fun loadInto(context: Context, url: String?, imageView: ImageView) {
+        val cleanUrl = url?.trim().orEmpty()
+        imageView.tag = cleanUrl
+        imageView.setImageResource(android.R.drawable.sym_def_app_icon)
+
+        if (!isValidHttpUrl(cleanUrl)) return
+
+        memoryCache.get(cleanUrl)?.let { cached ->
+            imageView.setImageBitmap(cached)
+            return
+        }
+
+        val cacheFile = cacheFileFor(context, cleanUrl)
+        executor.execute {
+            var bmp: Bitmap? = null
+            if (cacheFile.exists() && cacheFile.length() > 0) {
+                bmp = BitmapFactory.decodeFile(cacheFile.absolutePath)
+            }
+            if (bmp == null) {
+                bmp = downloadBitmap(cleanUrl, cacheFile)
+            }
+            if (bmp != null) {
+                memoryCache.put(cleanUrl, bmp)
+                mainHandler.post {
+                    if (imageView.tag == cleanUrl) {
+                        imageView.setImageBitmap(bmp)
+                    }
+                }
+            }
+        }
+    }
+
+    fun isValidHttpUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return lower.startsWith("https://") || lower.startsWith("http://")
+    }
+
+    private fun downloadBitmap(urlStr: String, outFile: File): Bitmap? {
+        return try {
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "CallerID-Dialer/1.0")
+            }
+            conn.inputStream.use { input ->
+                outFile.parentFile?.mkdirs()
+                outFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            conn.disconnect()
+            BitmapFactory.decodeFile(outFile.absolutePath)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun cacheFileFor(context: Context, url: String): File {
+        val digest = MessageDigest.getInstance("MD5").digest(url.toByteArray())
+        val hex = digest.joinToString("") { "%02x".format(it) }
+        return File(context.cacheDir, "avatars/$hex.img")
+    }
+}
