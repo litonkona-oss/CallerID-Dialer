@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.telecom.TelecomManager
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -253,6 +254,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(scroll)
         setContentView(root)
 
+        UnlockManager.verifyAndShowLockIfNeeded(this) {
+            initializeAfterUnlock()
+        }
+    }
+
+    private fun initializeAfterUnlock() {
         updateCount()
         ensurePermissions()
 
@@ -330,7 +337,7 @@ class MainActivity : AppCompatActivity() {
         val minSecInput = EditText(this).apply {
             hint = "Min calling time in seconds (e.g. 30)"
             setText("0")
-            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            inputType = InputType.TYPE_CLASS_NUMBER
         }
 
         form.addView(fromBtn)
@@ -474,7 +481,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        updateCount()
+        if (UnlockManager.isUnlocked(this)) {
+            updateCount()
+        }
     }
 
     private fun updateCount() {
