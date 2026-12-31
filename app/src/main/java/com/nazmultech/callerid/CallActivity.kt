@@ -1,731 +1,391 @@
 package com.nazmultech.callerid
 
 import android.Manifest
-import android.app.role.RoleManager
-import android.content.Context
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.media.MediaRecorder
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.telecom.TelecomManager
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.telecom.Call
+import android.telecom.CallAudioState
 import android.view.Gravity
-import android.view.View
+import android.view.WindowManager
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ProgressBar
-import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import kotlin.math.ceil
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-class MainActivity : AppCompatActivity() {
+class CallActivity : AppCompatActivity() {
 
-    private val pageSize = 20
-    private var currentQuery = ""
-    private var currentPage = 0
-    private var totalMatches = 0
+    private var isMuted = false
+    private var isSpeaker = false
+    private var isHeld = false
+    private var isRecording = false
+    private var mediaRecorder: MediaRecorder? = null
+    private var recordingFilePath: String = ""
 
-    private lateinit var statusText: TextView
-    private lateinit var progressBox: LinearLayout
-    private lateinit var loadProgressBar: ProgressBar
-    private lateinit var loadProgressLabel: TextView
-    private lateinit var searchInput: EditText
-    private lateinit var resultsContainer: LinearLayout
-    private lateinit var prevBtn: Button
-    private lateinit var nextBtn: Button
-    private lateinit var pageLabel: TextView
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var captionAnimator: ObjectAnimator? = null
+    private lateinit var captionView: TextView
+    private lateinit var timerView: TextView
+    private lateinit var answerBtn: Button
+    private lateinit var recordBtn: Button
 
-    private val cardPalette = listOf(
-        "#EEF2FF" to "#3730A3",
-        "#ECFDF5" to "#065F46",
-        "#FEF3C7" to "#92400E",
-        "#FCE7F3" to "#9D174D",
-        "#E0F2FE" to "#075985",
-        "#F3E8FF" to "#6B21A8"
-    )
+    private val timerHandler = Handler(Looper.getMainLooper())
+    private var callStartTimeMs = 0L
+    private var isTimerRunning = false
 
-    private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri ?: return@registerForActivityResult
-        showProgress("Validating & importing...", 0)
-        Thread {
-            try {
-                val content = contentResolver.openInputStream(uri)
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
-                    ?: ""
-                val result = CallerDb.mergeImportABC(this, content) { done, total ->
-                    val pct = ((done * 100f) / total.coerceAtLeast(1)).toInt()
-                    runOnUiThread { showProgress("Importing: $done / $total", pct) }
-                }
-                runOnUiThread {
-                    hideProgress()
-                    updateCount()
-                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                    if (result.ok && currentQuery.isNotBlank()) {
-                        performSearch(currentQuery, currentPage)
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    hideProgress()
-                    Toast.makeText(this, "Import error: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
-
-    private val permsLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
-
-    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        Toast.makeText(this, "Default caller role prompt finished", Toast.LENGTH_SHORT).show()
+    private val timerRunnable = object : Runnable {
+        override fun run() {
+            if (!isTimerRunning) return
+            val elapsedSec = ((System.currentTimeMillis() - callStartTimeMs) / 1000L).coerceAtLeast(0L)
+            val mins = elapsedSec / 60L
+            val secs = elapsedSec % 60L
+            timerView.text = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+            timerHandler.postDelayed(this, 1000L)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        @Suppress("DEPRECATION")
+        window.addFlags(
+            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
+                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+        )
+
+        acquireScreenWakeLock()
+
+        val name = intent.getStringExtra("caller_name") ?: "Unknown Caller"
+        val number = intent.getStringExtra("caller_number") ?: ""
+        val photoUrl = AvatarLoader.resolveUrl(intent.getStringExtra("caller_photo"))
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#0F172A"), Color.parseColor("#1E293B"))
+                intArrayOf(Color.parseColor("#090D16"), Color.parseColor("#1E293B"))
             )
+            setPadding(40, 48, 40, 48)
         }
 
-        val headerCard = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(28, 24, 28, 24)
-            background = makeCardBg("#2563EB", "#1D4ED8", radius = 28f)
-        }
-        headerCard.addView(TextView(this).apply {
-            text = "CallerID Dialer Pro"
-            textSize = 22f
-            setTextColor(Color.WHITE)
-        })
-        statusText = TextView(this).apply {
-            textSize = 14f
-            setTextColor(Color.parseColor("#DBEAFE"))
-            setPadding(0, 6, 0, 0)
-        }
-        headerCard.addView(statusText)
-
-        progressBox = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-            setPadding(16, 12, 16, 12)
-            background = makeCardBg("#1E293B", "#38BDF8", radius = 16f)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 12 }
-        }
-        loadProgressLabel = TextView(this).apply {
-            textSize = 13f
-            setTextColor(Color.WHITE)
-        }
-        loadProgressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 100
-            progress = 0
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 6 }
-        }
-        progressBox.addView(loadProgressLabel)
-        progressBox.addView(loadProgressBar)
-
-        val row1 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 14, 0, 0)
-        }
-        val roleBtn = makeActionBtn("Default App", "#7C3AED").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
-            setOnClickListener { requestDefaultDialer() }
-        }
-        val importBtn = makeActionBtn("Import", "#059669").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 8 }
-            setOnClickListener { filePicker.launch("text/*") }
-        }
-        row1.addView(roleBtn)
-        row1.addView(importBtn)
-
-        val row2 = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 10, 0, 0)
-        }
-        val addBtn = makeActionBtn("+ Add", "#D97706").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
-            setOnClickListener { showAddOrEditDialog(existing = null) }
-        }
-        val bookmarkBtn = makeActionBtn("Bookmarks", "#EAB308").apply {
-            setTextColor(Color.parseColor("#0F172A"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 6; rightMargin = 6
-            }
-            setOnClickListener { showBookmarksPopupCard() }
-        }
-        val historyBtn = makeActionBtn("History", "#DB2777").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
-            setOnClickListener { showHistoryPopupCard() }
-        }
-        row2.addView(addBtn)
-        row2.addView(bookmarkBtn)
-        row2.addView(historyBtn)
-
-        searchInput = EditText(this).apply {
-            hint = "Multiple words (name / number)..."
-            setTextColor(Color.parseColor("#0F172A"))
-            setHintTextColor(Color.parseColor("#64748B"))
-            setPadding(24, 20, 24, 20)
-            background = makeCardBg("#F8FAFC", "#E2E8F0", radius = 20f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
-        }
-        val searchBtn = makeActionBtn("Search", "#0284C7").apply {
-            setPadding(26, 20, 26, 20)
-            setOnClickListener { performSearch(searchInput.text.toString(), page = 0) }
-        }
-        val searchRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 14, 0, 10)
-            addView(searchInput)
-            addView(searchBtn)
-        }
-
-        val pagerRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, 10)
-        }
-        prevBtn = makeActionBtn("Prev", "#334155").apply {
-            textSize = 12f
-            isEnabled = false
-            setOnClickListener { performSearch(currentQuery, currentPage - 1) }
-        }
-        pageLabel = TextView(this).apply {
-            text = "Page 0 / 0"
-            setTextColor(Color.WHITE)
+        captionView = TextView(this).apply {
+            text = "CALLING..."
+            textSize = 18f
+            setTextColor(Color.parseColor("#38BDF8"))
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
-        }
-        nextBtn = makeActionBtn("Next", "#334155").apply {
-            textSize = 12f
-            isEnabled = false
-            setOnClickListener { performSearch(currentQuery, currentPage + 1) }
-        }
-        pagerRow.addView(prevBtn)
-        pagerRow.addView(pageLabel)
-        pagerRow.addView(nextBtn)
-
-        resultsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            addView(resultsContainer)
+            setPadding(0, 0, 0, 8)
         }
 
-        root.addView(headerCard)
-        root.addView(progressBox)
-        root.addView(row1)
-        root.addView(row2)
-        root.addView(searchRow)
-        root.addView(pagerRow)
-        root.addView(scroll)
-        setContentView(root)
-
-        updateCount()
-        ensurePermissions()
-
-        if (CallerDb.count(this) == 0) {
-            showProgress("Initial load from caller_data.txt...", 0)
-            Thread {
-                val seeded = CallerDb.ensureBundledAssetsImported(this) { done, total ->
-                    val pct = ((done * 100f) / total.coerceAtLeast(1)).toInt()
-                    runOnUiThread { showProgress("Initial load: $done / $total", pct) }
-                }
-                runOnUiThread {
-                    hideProgress()
-                    updateCount()
-                    if (seeded > 0) {
-                        Toast.makeText(this, "Loaded $seeded bundled contacts", Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }.start()
+        timerView = TextView(this).apply {
+            text = "00:00"
+            textSize = 22f
+            setTextColor(Color.parseColor("#F8FAFC"))
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 18)
         }
-    }
 
-    private fun showProgress(label: String, pct: Int) {
-        progressBox.visibility = View.VISIBLE
-        loadProgressLabel.text = "$label ($pct%)"
-        loadProgressBar.progress = pct.coerceIn(0, 100)
-    }
-
-    private fun hideProgress() {
-        progressBox.visibility = View.GONE
-    }
-
-    override fun onResume() {
-        super.onResume()
-        updateCount()
-    }
-
-    private fun updateCount() {
-        val total = CallerDb.count(this)
-        val favs = CallerDb.getBookmarks(this).size
-        statusText.text = "Saved contacts: $total  •  Bookmarks: $favs"
-    }
-
-    private fun requestDefaultDialer() {
-        val telecomManager = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
-        if (telecomManager.defaultDialerPackage == packageName) {
-            Toast.makeText(this, "Already set as Default Caller App", Toast.LENGTH_SHORT).show()
-            return
-        }
-        val roleManager = getSystemService(RoleManager::class.java)
-        if (roleManager.isRoleAvailable(RoleManager.ROLE_DIALER) &&
-            !roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
-        ) {
+        val (avatarFrame, avatarImage) = AvatarLoader.create3DFrame(this, sizePx = 280, accentHex = "#38BDF8")
+        AvatarLoader.loadInto(this, photoUrl, avatarImage)
+        avatarFrame.setOnClickListener {
             try {
-                roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER))
-                return
-            } catch (_: Exception) {
-            }
-        }
-        val intent = Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
-            putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, packageName)
-        }
-        try {
-            roleLauncher.launch(intent)
-        } catch (_: Exception) {
-            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
-        }
-    }
-
-    private fun ensurePermissions() {
-        val needed = listOf(
-            Manifest.permission.CALL_PHONE,
-            Manifest.permission.READ_CALL_LOG,
-            Manifest.permission.WRITE_CALL_LOG,
-            Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.RECORD_AUDIO
-        ).filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-
-        if (needed.isNotEmpty()) {
-            permsLauncher.launch(needed.toTypedArray())
-        }
-    }
-
-    private fun performSearch(query: String, page: Int) {
-        currentQuery = query.trim()
-        resultsContainer.removeAllViews()
-
-        if (currentQuery.isEmpty()) {
-            totalMatches = 0
-            currentPage = 0
-            updatePagerUi()
-            Toast.makeText(this, "Type one or more words first", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val (matches, total) = CallerDb.searchMultiWordPaged(this, currentQuery, page, pageSize)
-        totalMatches = total
-        val totalPages = if (total == 0) 0 else ceil(total.toDouble() / pageSize).toInt()
-        currentPage = if (totalPages == 0) 0 else page.coerceIn(0, totalPages - 1)
-        updatePagerUi()
-
-        if (matches.isEmpty()) {
-            resultsContainer.addView(TextView(this).apply {
-                text = "No matching entries found"
-                textSize = 16f
-                setTextColor(Color.WHITE)
-                setPadding(16, 24, 16, 24)
-            })
-            return
-        }
-
-        matches.forEachIndexed { index, entry ->
-            val (bgHex, accentHex) = cardPalette[index % cardPalette.size]
-            val resolvedPhoto = AvatarLoader.resolveUrl(entry.photoUrl)
-
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(20, 18, 20, 18)
-                background = makeCardBg(bgHex, accentHex, radius = 24f)
-                elevation = 8f
-                layoutParams = LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT,
-                    LinearLayout.LayoutParams.WRAP_CONTENT
-                ).apply { bottomMargin = 14 }
-            }
-
-            val topRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-
-            val (frame, avatarView) = AvatarLoader.create3DFrame(this, sizePx = 140, accentHex = accentHex)
-            AvatarLoader.loadInto(this, resolvedPhoto, avatarView)
-            openUrlOnClick(frame, resolvedPhoto)
-
-            val infoCol = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    leftMargin = 16
-                }
-            }
-
-            val starPrefix = if (entry.isBookmarked) "★ " else ""
-            infoCol.addView(TextView(this).apply {
-                text = "$starPrefix${entry.name}"
-                textSize = 17f
-                setTextColor(Color.parseColor("#0F172A"))
-            })
-            infoCol.addView(TextView(this).apply {
-                text = entry.rawPhone
-                textSize = 14f
-                setTextColor(Color.parseColor(accentHex))
-                setPadding(0, 4, 0, 0)
-            })
-
-            topRow.addView(frame)
-            topRow.addView(infoCol)
-
-            val btnRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 14, 0, 0)
-            }
-
-            val starLabel = if (entry.isBookmarked) "Unstar" else "Star"
-            val starColor = if (entry.isBookmarked) "#CA8A04" else "#7C3AED"
-
-            btnRow.addView(makeEqualBtn("Call", "#16A34A").apply {
-                setOnClickListener { placeCall(entry.rawPhone) }
-            })
-            btnRow.addView(makeEqualBtn("SMS", "#2563EB").apply {
-                setOnClickListener { openSms(entry.rawPhone) }
-            })
-            btnRow.addView(makeEqualBtn(starLabel, starColor).apply {
-                setOnClickListener {
-                    if (CallerDb.setBookmarked(this@MainActivity, entry.phoneKey, !entry.isBookmarked)) {
-                        updateCount()
-                        performSearch(currentQuery, currentPage)
-                    }
-                }
-            })
-            btnRow.addView(makeEqualBtn("Edit", "#D97706").apply {
-                setOnClickListener { showAddOrEditDialog(entry) }
-            })
-            btnRow.addView(makeEqualBtn("Del", "#DC2626", isLast = true).apply {
-                setOnClickListener {
-                    if (CallerDb.delete(this@MainActivity, entry.phoneKey)) {
-                        updateCount()
-                        performSearch(currentQuery, currentPage)
-                    }
-                }
-            })
-
-            card.addView(topRow)
-            card.addView(btnRow)
-            resultsContainer.addView(card)
-        }
-    }
-
-    private fun openUrlOnClick(frame: View, url: String) {
-        frame.isClickable = true
-        frame.isFocusable = true
-        frame.setOnClickListener {
-            val target = AvatarLoader.resolveUrl(url)
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(photoUrl)))
             } catch (_: Exception) {
                 Toast.makeText(this, "Could not open browser", Toast.LENGTH_SHORT).show()
             }
         }
-    }
 
-    private fun updatePagerUi() {
-        val totalPages = if (totalMatches == 0) 0 else ceil(totalMatches.toDouble() / pageSize).toInt()
-        val shownPage = if (totalPages == 0) 0 else currentPage + 1
-        pageLabel.text = "Page $shownPage / $totalPages ($totalMatches)"
-        prevBtn.isEnabled = currentPage > 0
-        nextBtn.isEnabled = totalPages > 0 && currentPage < totalPages - 1
-    }
-
-    private fun showBookmarksPopupCard() {
-        val bookmarks = CallerDb.getBookmarks(this)
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
-            background = makeCardBg("#FFFFFF", "#EAB308", radius = 28f)
+        val nameView = TextView(this).apply {
+            text = name
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, 24, 0, 0)
         }
-        card.addView(TextView(this).apply {
-            text = "Bookmarked Numbers (${bookmarks.size})"
-            textSize = 20f
-            setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, 14)
-        })
 
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 900)
-            addView(listBox)
+        val numView = TextView(this).apply {
+            text = number
+            textSize = 19f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            gravity = Gravity.CENTER
+            setPadding(0, 8, 0, 32)
         }
-        val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
 
-        if (bookmarks.isEmpty()) {
-            listBox.addView(TextView(this).apply {
-                text = "No bookmarked numbers yet."
-                setTextColor(Color.DKGRAY)
-            })
-        } else {
-            bookmarks.forEachIndexed { idx, entry ->
-                val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
-                val resolvedPhoto = AvatarLoader.resolveUrl(entry.photoUrl)
-                val row = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(18, 14, 18, 14)
-                    background = makeCardBg(bgHex, accentHex, radius = 20f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = 12 }
-                }
-                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 112, accentHex = accentHex)
-                AvatarLoader.loadInto(this, resolvedPhoto, avatar)
-                openUrlOnClick(frame, resolvedPhoto)
+        val controlsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, 20)
+        }
 
-                val col = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        leftMargin = 14
-                    }
-                }
-                col.addView(TextView(this).apply {
-                    text = "★ ${entry.name}\n${entry.rawPhone}"
-                    textSize = 14f
-                    setTextColor(Color.parseColor("#0F172A"))
-                })
-                val actions = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 8, 0, 0)
-                }
-                actions.addView(makeEqualBtn("Call", "#16A34A").apply {
-                    setOnClickListener { dialog.dismiss(); placeCall(entry.rawPhone) }
-                })
-                actions.addView(makeEqualBtn("SMS", "#2563EB").apply {
-                    setOnClickListener { dialog.dismiss(); openSms(entry.rawPhone) }
-                })
-                actions.addView(makeEqualBtn("Unstar", "#CA8A04", isLast = true).apply {
-                    setOnClickListener {
-                        CallerDb.setBookmarked(this@MainActivity, entry.phoneKey, false)
-                        updateCount()
-                        dialog.dismiss()
-                        showBookmarksPopupCard()
-                    }
-                })
-                col.addView(actions)
-                row.addView(frame)
-                row.addView(col)
-                listBox.addView(row)
+        val muteBtn = Button(this).apply {
+            text = "Mute"
+            setOnClickListener {
+                isMuted = !isMuted
+                MyInCallService.instance?.setMuted(isMuted)
+                text = if (isMuted) "Unmute" else "Mute"
             }
         }
 
-        card.addView(scroll)
-        dialog.show()
-    }
+        val speakerBtn = Button(this).apply {
+            text = "Speaker"
+            setOnClickListener {
+                isSpeaker = !isSpeaker
+                val route = if (isSpeaker) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
+                MyInCallService.instance?.setAudioRoute(route)
+                text = if (isSpeaker) "Earpiece" else "Speaker"
+            }
+        }
 
-    private fun showAddOrEditDialog(existing: CallerEntry?) {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(36, 24, 36, 12)
-        }
-        val nameField = EditText(this).apply {
-            hint = "Name"
-            setText(existing?.name.orEmpty())
-        }
-        val phoneField = EditText(this).apply {
-            hint = "Mobile number"
-            setText(existing?.rawPhone.orEmpty())
-        }
-        val photoField = EditText(this).apply {
-            hint = "Photo URL (default: kona.jpg)"
-            setText(existing?.photoUrl.orEmpty())
-        }
-        box.addView(nameField)
-        box.addView(phoneField)
-        box.addView(photoField)
-
-        AlertDialog.Builder(this)
-            .setTitle(if (existing == null) "Add New Contact" else "Edit Contact")
-            .setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                val name = nameField.text.toString().trim()
-                val phone = phoneField.text.toString().trim()
-                val photo = photoField.text.toString().trim()
-                val ok = if (existing == null) {
-                    CallerDb.upsert(this, phone, name, photo)
+        val holdBtn = Button(this).apply {
+            text = "Hold"
+            setOnClickListener {
+                val call = MyInCallService.currentCall ?: return@setOnClickListener
+                if (!isHeld) {
+                    call.hold()
+                    isHeld = true
+                    text = "Unhold"
                 } else {
-                    CallerDb.update(this, existing.phoneKey, phone, name, photo)
-                }
-                if (ok) {
-                    updateCount()
-                    Toast.makeText(this, "Saved successfully", Toast.LENGTH_SHORT).show()
-                    if (currentQuery.isNotBlank()) performSearch(currentQuery, currentPage)
-                } else {
-                    Toast.makeText(this, "Valid name & mobile required", Toast.LENGTH_SHORT).show()
+                    call.unhold()
+                    isHeld = false
+                    text = "Hold"
                 }
             }
-            .setNegativeButton("Cancel", null)
-            .show()
+        }
+
+        recordBtn = Button(this).apply {
+            text = "Record"
+            setBackgroundColor(Color.parseColor("#475569"))
+            setTextColor(Color.WHITE)
+            setOnClickListener { toggleCallRecording(number) }
+        }
+
+        controlsRow.addView(muteBtn)
+        controlsRow.addView(speakerBtn)
+        controlsRow.addView(holdBtn)
+        controlsRow.addView(recordBtn)
+
+        answerBtn = Button(this).apply {
+            text = "Answer"
+            setBackgroundColor(Color.parseColor("#16A34A"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                MyInCallService.stopRingtone()
+                MyInCallService.currentCall?.answer(0)
+                markConnectedUi()
+            }
+        }
+
+        val hangupBtn = Button(this).apply {
+            text = "Reject / End"
+            setBackgroundColor(Color.parseColor("#DC2626"))
+            setTextColor(Color.WHITE)
+            setOnClickListener {
+                MyInCallService.stopRingtone()
+                stopCallRecording(showToast = false)
+                stopCallTimer()
+                val call = MyInCallService.currentCall
+                if (call?.state == Call.STATE_RINGING) {
+                    call.reject(false, null)
+                } else {
+                    call?.disconnect()
+                }
+                releaseWakeLock()
+                finish()
+            }
+        }
+
+        root.addView(captionView)
+        root.addView(timerView)
+        root.addView(avatarFrame)
+        root.addView(nameView)
+        root.addView(numView)
+        root.addView(controlsRow)
+        root.addView(answerBtn)
+        root.addView(hangupBtn)
+        setContentView(root)
+
+        applyCallCaption(MyInCallService.currentCall)
+
+        MyInCallService.onCallStateChanged = { call ->
+            runOnUiThread {
+                if (call == null || call.state == Call.STATE_DISCONNECTED) {
+                    MyInCallService.stopRingtone()
+                    stopCallRecording(showToast = false)
+                    stopCallTimer()
+                    releaseWakeLock()
+                    finish()
+                } else {
+                    applyCallCaption(call)
+                }
+            }
+        }
     }
 
-    private fun showHistoryPopupCard() {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED) {
-            ensurePermissions()
-            Toast.makeText(this, "Grant Call Log permission first", Toast.LENGTH_SHORT).show()
+    private fun markConnectedUi() {
+        answerBtn.text = "Connected"
+        answerBtn.setBackgroundColor(Color.parseColor("#2563EB"))
+        startCallTimer()
+    }
+
+    private fun startCallTimer() {
+        if (isTimerRunning) return
+        callStartTimeMs = System.currentTimeMillis()
+        isTimerRunning = true
+        timerHandler.post(timerRunnable)
+    }
+
+    private fun stopCallTimer() {
+        isTimerRunning = false
+        timerHandler.removeCallbacks(timerRunnable)
+    }
+
+    private fun toggleCallRecording(number: String) {
+        if (isRecording) {
+            stopCallRecording(showToast = true)
             return
         }
 
-        val items = CallHistoryHelper.loadRecent(this)
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
-            background = makeCardBg("#FFFFFF", "#2563EB", radius = 28f)
-        }
-        card.addView(TextView(this).apply {
-            text = "Call History Popup"
-            textSize = 20f
-            setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, 14)
-        })
-
-        val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 950)
-            addView(listBox)
-        }
-        val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
-
-        if (items.isEmpty()) {
-            listBox.addView(TextView(this).apply {
-                text = "No call history found."
-                setTextColor(Color.DKGRAY)
-            })
-        } else {
-            items.forEachIndexed { idx, item ->
-                val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
-                val entry = CallerDb.lookup(this, item.number)
-                val resolvedPhoto = AvatarLoader.resolveUrl(entry?.photoUrl)
-                val rowCard = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    gravity = Gravity.CENTER_VERTICAL
-                    setPadding(18, 14, 18, 14)
-                    background = makeCardBg(bgHex, accentHex, radius = 20f)
-                    layoutParams = LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
-                        LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = 12 }
-                }
-                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 104, accentHex = accentHex)
-                AvatarLoader.loadInto(this, resolvedPhoto, avatar)
-                openUrlOnClick(frame, resolvedPhoto)
-
-                val col = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        leftMargin = 14
-                    }
-                }
-                col.addView(TextView(this).apply {
-                    text = "${item.resolvedName} (${item.number})\n${item.typeLabel} • ${item.timeLabel}"
-                    textSize = 13f
-                    setTextColor(Color.parseColor("#0F172A"))
-                })
-                val actions = LinearLayout(this).apply {
-                    orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 8, 0, 0)
-                }
-                actions.addView(makeEqualBtn("Call", "#16A34A").apply {
-                    setOnClickListener { dialog.dismiss(); placeCall(item.number) }
-                })
-                actions.addView(makeEqualBtn("SMS", "#2563EB", isLast = true).apply {
-                    setOnClickListener { dialog.dismiss(); openSms(item.number) }
-                })
-                col.addView(actions)
-                rowCard.addView(frame)
-                rowCard.addView(col)
-                listBox.addView(rowCard)
-            }
-        }
-
-        card.addView(scroll)
-        dialog.show()
-    }
-
-    private fun placeCall(number: String) {
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CALL_PHONE) != PackageManager.PERMISSION_GRANTED) {
-            ensurePermissions()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            Toast.makeText(this, "Grant Microphone permission first", Toast.LENGTH_SHORT).show()
             return
         }
-        val uri = Uri.fromParts("tel", number, null)
-        val tm = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+
         try {
-            tm.placeCall(uri, Bundle())
-        } catch (_: Exception) {
-            startActivity(Intent(Intent.ACTION_CALL, uri))
+            val baseDir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+            val recDir = File(baseDir, "CallRecordings").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val cleanNum = number.replace(Regex("[^0-9+]"), "").ifEmpty { "call" }
+            val outFile = File(recDir, "rec_${cleanNum}_$stamp.m4a")
+            recordingFilePath = outFile.absolutePath
+
+            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(this)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+
+            recorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setOutputFile(recordingFilePath)
+                prepare()
+                start()
+            }
+
+            mediaRecorder = recorder
+            isRecording = true
+            recordBtn.text = "Stop Rec"
+            recordBtn.setBackgroundColor(Color.parseColor("#DC2626"))
+            Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Record failed: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun openSms(number: String) {
-        val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(number)}"))
+    private fun stopCallRecording(showToast: Boolean) {
+        if (!isRecording && mediaRecorder == null) return
         try {
-            startActivity(intent)
+            mediaRecorder?.stop()
         } catch (_: Exception) {
-            Toast.makeText(this, "No SMS app found", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun makeCardBg(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(Color.parseColor(fillHex))
-            setStroke(3, Color.parseColor(strokeHex))
-            cornerRadius = radius
-        }
-    }
-
-    private fun makeActionBtn(label: String, colorHex: String): Button {
-        return Button(this).apply {
-            text = label
-            setTextColor(Color.WHITE)
-            background = makeCardBg(colorHex, colorHex, radius = 18f)
-        }
-    }
-
-    private fun makeEqualBtn(label: String, colorHex: String, isLast: Boolean = false): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = makeCardBg(colorHex, colorHex, radius = 12f)
-            setPadding(4, 10, 4, 10)
-            layoutParams = LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-            ).apply {
-                if (!isLast) rightMargin = 6
+        } finally {
+            try {
+                mediaRecorder?.release()
+            } catch (_: Exception) {
+            }
+            mediaRecorder = null
+            isRecording = false
+            recordBtn.text = "Record"
+            recordBtn.setBackgroundColor(Color.parseColor("#475569"))
+            if (showToast && recordingFilePath.isNotEmpty()) {
+                Toast.makeText(this, "Saved: $recordingFilePath", Toast.LENGTH_LONG).show()
             }
         }
+    }
+
+    private fun applyCallCaption(call: Call?) {
+        val (label, colorHex) = when (call?.state) {
+            Call.STATE_RINGING -> "◀ INCOMING CALL..." to "#22C55E"
+            Call.STATE_DIALING, Call.STATE_CONNECTING -> "▶ OUTGOING CALL..." to "#38BDF8"
+            Call.STATE_ACTIVE -> {
+                markConnectedUi()
+                "● CONNECTED" to "#A78BFA"
+            }
+            Call.STATE_HOLDING -> "❚❚ ON HOLD" to "#F59E0B"
+            Call.STATE_DISCONNECTED -> "✕ CALL ENDED" to "#EF4444"
+            else -> "▶ CALLING..." to "#38BDF8"
+        }
+
+        captionView.text = label
+        captionView.setTextColor(Color.parseColor(colorHex))
+
+        captionAnimator?.cancel()
+        captionAnimator = ObjectAnimator.ofFloat(captionView, "alpha", 0.25f, 1.0f).apply {
+            duration = 650
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+    }
+
+    private fun acquireScreenWakeLock() {
+        try {
+            val pm = getSystemService(PowerManager::class.java)
+            @Suppress("DEPRECATION")
+            val wl = pm.newWakeLock(
+                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                    PowerManager.ON_AFTER_RELEASE,
+                "CallerID:IncomingWakeLock"
+            )
+            wl.acquire(25_000L)
+            wakeLock = wl
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) {
+                wakeLock?.release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            wakeLock = null
+        }
+    }
+
+    override fun onDestroy() {
+        captionAnimator?.cancel()
+        stopCallRecording(showToast = false)
+        stopCallTimer()
+        releaseWakeLock()
+        super.onDestroy()
     }
 }
