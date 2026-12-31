@@ -2,8 +2,6 @@ package com.nazmultech.callerid
 
 import android.Manifest
 import android.app.role.RoleManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -55,7 +53,7 @@ class MainActivity : AppCompatActivity() {
 
     private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@registerForActivityResult
-        showProgress("Validating & merging a~b~c file...", 0)
+        showProgress("Validating & importing...", 0)
         Thread {
             try {
                 val content = contentResolver.openInputStream(uri)
@@ -64,7 +62,7 @@ class MainActivity : AppCompatActivity() {
                     ?: ""
                 val result = CallerDb.mergeImportABC(this, content) { done, total ->
                     val pct = ((done * 100f) / total.coerceAtLeast(1)).toInt()
-                    runOnUiThread { showProgress("Merging: $done / $total", pct) }
+                    runOnUiThread { showProgress("Importing: $done / $total", pct) }
                 }
                 runOnUiThread {
                     hideProgress()
@@ -153,7 +151,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
             setOnClickListener { requestDefaultDialer() }
         }
-        val importBtn = makeActionBtn("Merge a~b~c", "#059669").apply {
+        val importBtn = makeActionBtn("Import", "#059669").apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 8 }
             setOnClickListener { filePicker.launch("text/*") }
         }
@@ -208,7 +206,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, 10)
         }
-        prevBtn = makeMiniBtn("Prev", "#334155").apply {
+        prevBtn = makeActionBtn("Prev", "#334155").apply {
+            textSize = 12f
             isEnabled = false
             setOnClickListener { performSearch(currentQuery, currentPage - 1) }
         }
@@ -218,7 +217,8 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
-        nextBtn = makeMiniBtn("Next", "#334155").apply {
+        nextBtn = makeActionBtn("Next", "#334155").apply {
+            textSize = 12f
             isEnabled = false
             setOnClickListener { performSearch(currentQuery, currentPage + 1) }
         }
@@ -315,7 +315,8 @@ class MainActivity : AppCompatActivity() {
             Manifest.permission.READ_CALL_LOG,
             Manifest.permission.WRITE_CALL_LOG,
             Manifest.permission.READ_PHONE_STATE,
-            Manifest.permission.SEND_SMS
+            Manifest.permission.SEND_SMS,
+            Manifest.permission.RECORD_AUDIO
         ).filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
 
         if (needed.isNotEmpty()) {
@@ -353,10 +354,10 @@ class MainActivity : AppCompatActivity() {
 
         matches.forEachIndexed { index, entry ->
             val (bgHex, accentHex) = cardPalette[index % cardPalette.size]
+            val resolvedPhoto = AvatarLoader.resolveUrl(entry.photoUrl)
 
             val card = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
+                orientation = LinearLayout.VERTICAL
                 setPadding(20, 18, 20, 18)
                 background = makeCardBg(bgHex, accentHex, radius = 24f)
                 elevation = 8f
@@ -366,9 +367,14 @@ class MainActivity : AppCompatActivity() {
                 ).apply { bottomMargin = 14 }
             }
 
-            val (frame, avatarView) = AvatarLoader.create3DFrame(this, sizePx = 156, accentHex = accentHex)
-            AvatarLoader.loadInto(this, entry.photoUrl, avatarView)
-            attachUrlPopup(frame, entry.name, entry.photoUrl)
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+
+            val (frame, avatarView) = AvatarLoader.create3DFrame(this, sizePx = 140, accentHex = accentHex)
+            AvatarLoader.loadInto(this, resolvedPhoto, avatarView)
+            openUrlOnClick(frame, resolvedPhoto)
 
             val infoCol = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -387,17 +393,27 @@ class MainActivity : AppCompatActivity() {
                 text = entry.rawPhone
                 textSize = 14f
                 setTextColor(Color.parseColor(accentHex))
-                setPadding(0, 2, 0, 10)
+                setPadding(0, 4, 0, 0)
             })
 
-            val btnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            btnRow.addView(makeMiniBtn("Call", "#16A34A").apply {
+            topRow.addView(frame)
+            topRow.addView(infoCol)
+
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 14, 0, 0)
+            }
+
+            val starLabel = if (entry.isBookmarked) "Unstar" else "Star"
+            val starColor = if (entry.isBookmarked) "#CA8A04" else "#7C3AED"
+
+            btnRow.addView(makeEqualBtn("Call", "#16A34A").apply {
                 setOnClickListener { placeCall(entry.rawPhone) }
             })
-            btnRow.addView(makeMiniBtn("SMS", "#2563EB").apply {
+            btnRow.addView(makeEqualBtn("SMS", "#2563EB").apply {
                 setOnClickListener { openSms(entry.rawPhone) }
             })
-            btnRow.addView(makeMiniBtn(if (entry.isBookmarked) "Unstar" else "Star", "#7C3AED").apply {
+            btnRow.addView(makeEqualBtn(starLabel, starColor).apply {
                 setOnClickListener {
                     if (CallerDb.setBookmarked(this@MainActivity, entry.phoneKey, !entry.isBookmarked)) {
                         updateCount()
@@ -405,10 +421,10 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             })
-            btnRow.addView(makeMiniBtn("Edit", "#D97706").apply {
+            btnRow.addView(makeEqualBtn("Edit", "#D97706").apply {
                 setOnClickListener { showAddOrEditDialog(entry) }
             })
-            btnRow.addView(makeMiniBtn("Del", "#DC2626").apply {
+            btnRow.addView(makeEqualBtn("Del", "#DC2626", isLast = true).apply {
                 setOnClickListener {
                     if (CallerDb.delete(this@MainActivity, entry.phoneKey)) {
                         updateCount()
@@ -417,33 +433,22 @@ class MainActivity : AppCompatActivity() {
                 }
             })
 
-            infoCol.addView(btnRow)
-            card.addView(frame)
-            card.addView(infoCol)
+            card.addView(topRow)
+            card.addView(btnRow)
             resultsContainer.addView(card)
         }
     }
 
-    private fun attachUrlPopup(frame: View, title: String, photoUrl: String) {
+    private fun openUrlOnClick(frame: View, url: String) {
         frame.isClickable = true
         frame.isFocusable = true
         frame.setOnClickListener {
-            val shownUrl = if (photoUrl.isBlank()) "(No URL saved for this contact)" else photoUrl
-            AlertDialog.Builder(this)
-                .setTitle(title)
-                .setMessage(shownUrl)
-                .setPositiveButton("Copy") { _, _ ->
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("Photo URL", shownUrl))
-                    Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("Open in Chrome") { _, _ ->
-                    if (AvatarLoader.isValidHttpUrl(shownUrl)) {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(shownUrl)))
-                    }
-                }
-                .setNeutralButton("Close", null)
-                .show()
+            val target = AvatarLoader.resolveUrl(url)
+            try {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+            } catch (_: Exception) {
+                Toast.makeText(this, "Could not open browser", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -484,6 +489,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             bookmarks.forEachIndexed { idx, entry ->
                 val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
+                val resolvedPhoto = AvatarLoader.resolveUrl(entry.photoUrl)
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -495,8 +501,8 @@ class MainActivity : AppCompatActivity() {
                     ).apply { bottomMargin = 12 }
                 }
                 val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 112, accentHex = accentHex)
-                AvatarLoader.loadInto(this, entry.photoUrl, avatar)
-                attachUrlPopup(frame, entry.name, entry.photoUrl)
+                AvatarLoader.loadInto(this, resolvedPhoto, avatar)
+                openUrlOnClick(frame, resolvedPhoto)
 
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -513,13 +519,13 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, 8, 0, 0)
                 }
-                actions.addView(makeMiniBtn("Call", "#16A34A").apply {
+                actions.addView(makeEqualBtn("Call", "#16A34A").apply {
                     setOnClickListener { dialog.dismiss(); placeCall(entry.rawPhone) }
                 })
-                actions.addView(makeMiniBtn("SMS", "#2563EB").apply {
+                actions.addView(makeEqualBtn("SMS", "#2563EB").apply {
                     setOnClickListener { dialog.dismiss(); openSms(entry.rawPhone) }
                 })
-                actions.addView(makeMiniBtn("Remove", "#DC2626").apply {
+                actions.addView(makeEqualBtn("Unstar", "#CA8A04", isLast = true).apply {
                     setOnClickListener {
                         CallerDb.setBookmarked(this@MainActivity, entry.phoneKey, false)
                         updateCount()
@@ -552,7 +558,7 @@ class MainActivity : AppCompatActivity() {
             setText(existing?.rawPhone.orEmpty())
         }
         val photoField = EditText(this).apply {
-            hint = "Photo URL (https://...)"
+            hint = "Photo URL (default: kona.jpg)"
             setText(existing?.photoUrl.orEmpty())
         }
         box.addView(nameField)
@@ -619,6 +625,7 @@ class MainActivity : AppCompatActivity() {
             items.forEachIndexed { idx, item ->
                 val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
                 val entry = CallerDb.lookup(this, item.number)
+                val resolvedPhoto = AvatarLoader.resolveUrl(entry?.photoUrl)
                 val rowCard = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
@@ -630,8 +637,8 @@ class MainActivity : AppCompatActivity() {
                     ).apply { bottomMargin = 12 }
                 }
                 val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 104, accentHex = accentHex)
-                AvatarLoader.loadInto(this, entry?.photoUrl, avatar)
-                attachUrlPopup(frame, item.resolvedName, entry?.photoUrl.orEmpty())
+                AvatarLoader.loadInto(this, resolvedPhoto, avatar)
+                openUrlOnClick(frame, resolvedPhoto)
 
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
@@ -648,10 +655,10 @@ class MainActivity : AppCompatActivity() {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(0, 8, 0, 0)
                 }
-                actions.addView(makeMiniBtn("Call", "#16A34A").apply {
+                actions.addView(makeEqualBtn("Call", "#16A34A").apply {
                     setOnClickListener { dialog.dismiss(); placeCall(item.number) }
                 })
-                actions.addView(makeMiniBtn("SMS", "#2563EB").apply {
+                actions.addView(makeEqualBtn("SMS", "#2563EB", isLast = true).apply {
                     setOnClickListener { dialog.dismiss(); openSms(item.number) }
                 })
                 col.addView(actions)
@@ -704,17 +711,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeMiniBtn(label: String, colorHex: String): Button {
+    private fun makeEqualBtn(label: String, colorHex: String, isLast: Boolean = false): Button {
         return Button(this).apply {
             text = label
-            textSize = 10f
+            textSize = 11f
+            isAllCaps = false
             setTextColor(Color.WHITE)
             background = makeCardBg(colorHex, colorHex, radius = 12f)
-            setPadding(16, 6, 16, 6)
+            setPadding(4, 10, 4, 10)
             layoutParams = LinearLayout.LayoutParams(
+                0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { rightMargin = 6 }
+                1f
+            ).apply {
+                if (!isLast) rightMargin = 6
+            }
         }
     }
 }
