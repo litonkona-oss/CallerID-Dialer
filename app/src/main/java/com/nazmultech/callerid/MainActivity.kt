@@ -1,6 +1,7 @@
 package com.nazmultech.callerid
 
 import android.Manifest
+import android.app.DatePickerDialog
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
@@ -281,82 +282,97 @@ class MainActivity : AppCompatActivity() {
         }
 
         val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        val calNow = Calendar.getInstance()
-        val endStr = dateFmt.format(calNow.time)
-        calNow.add(Calendar.DAY_OF_MONTH, -7)
-        val startStr = dateFmt.format(calNow.time)
+        val startCal = Calendar.getInstance().apply { add(Calendar.DAY_OF_MONTH, -7) }
+        val endCal = Calendar.getInstance()
 
         val form = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 24, 36, 12)
         }
-        val fromInput = EditText(this).apply {
-            hint = "Start date (YYYY-MM-DD)"
-            setText(startStr)
+
+        val fromBtn = Button(this).apply {
+            text = "From: ${dateFmt.format(startCal.time)}"
+            isAllCaps = false
+            setOnClickListener {
+                DatePickerDialog(
+                    this@MainActivity,
+                    { _, year, month, day ->
+                        startCal.set(year, month, day, 0, 0, 0)
+                        text = "From: ${dateFmt.format(startCal.time)}"
+                    },
+                    startCal.get(Calendar.YEAR),
+                    startCal.get(Calendar.MONTH),
+                    startCal.get(Calendar.DAY_OF_MONTH)
+                ).show()
+            }
         }
-        val toInput = EditText(this).apply {
-            hint = "End date (YYYY-MM-DD)"
-            setText(endStr)
+
+        val toBtn = Button(this).apply {
+            text = "To: ${dateFmt.format(endCal.time)}"
+            isAllCaps = false
+            setOnClickListener {
+                DatePickerDialog(
+                    this@MainActivity,
+                    { _, year, month, day ->
+                        endCal.set(year, month, day, 23, 59, 59)
+                        text = "To: ${dateFmt.format(endCal.time)}"
+                    },
+                    endCal.get(Calendar.YEAR),
+                    endCal.get(Calendar.MONTH),
+                    endCal.get(Calendar.DAY_OF_MONTH)
+                ).show()
+            }
+        }
+
+        val namePartInput = EditText(this).apply {
+            hint = "Name part (optional, e.g. Rahman / নাজমুল)"
         }
         val minSecInput = EditText(this).apply {
             hint = "Min calling time in seconds (e.g. 30)"
             setText("0")
             inputType = android.text.InputType.TYPE_CLASS_NUMBER
         }
-        form.addView(fromInput)
-        form.addView(toInput)
+
+        form.addView(fromBtn)
+        form.addView(toBtn)
+        form.addView(namePartInput)
         form.addView(minSecInput)
 
         AlertDialog.Builder(this)
             .setTitle("Call History Explorer")
             .setView(form)
             .setPositiveButton("Show List") { _, _ ->
-                val startDay = parseDateStartMs(fromInput.text.toString().trim(), dateFmt)
-                val endDay = parseDateEndMs(toInput.text.toString().trim(), dateFmt)
-                if (startDay == null || endDay == null) {
-                    Toast.makeText(this, "Use YYYY-MM-DD date format", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
+                val startDay = startCal.apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }.timeInMillis
+
+                val endDay = endCal.apply {
+                    set(Calendar.HOUR_OF_DAY, 23)
+                    set(Calendar.MINUTE, 59)
+                    set(Calendar.SECOND, 59)
+                    set(Calendar.MILLISECOND, 999)
+                }.timeInMillis
+
+                val namePart = namePartInput.text.toString().trim()
                 val minSec = minSecInput.text.toString().trim().toLongOrNull() ?: 0L
-                val items = CallHistoryHelper.explore(this, startDay, endDay, minSec)
+                val items = CallHistoryHelper.explore(this, startDay, endDay, minSec, namePart)
+
+                val filterSummary = buildString {
+                    append("${dateFmt.format(Date(startDay))} to ${dateFmt.format(Date(endDay))}")
+                    if (namePart.isNotEmpty()) append(" • Name: \"$namePart\"")
+                }
+
                 showExplorerResultsPopup(
                     title = "Explorer (${items.size}) • ≥${minSec}s",
-                    subtitle = "${fromInput.text.toString().trim()} to ${toInput.text.toString().trim()}",
+                    subtitle = filterSummary,
                     items = items
                 )
             }
             .setNegativeButton("Cancel", null)
             .show()
-    }
-
-    private fun parseDateStartMs(value: String, fmt: SimpleDateFormat): Long? {
-        val date: Date = try {
-            fmt.parse(value) ?: return null
-        } catch (_: Exception) {
-            return null
-        }
-        return Calendar.getInstance().apply {
-            time = date
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }.timeInMillis
-    }
-
-    private fun parseDateEndMs(value: String, fmt: SimpleDateFormat): Long? {
-        val date: Date = try {
-            fmt.parse(value) ?: return null
-        } catch (_: Exception) {
-            return null
-        }
-        return Calendar.getInstance().apply {
-            time = date
-            set(Calendar.HOUR_OF_DAY, 23)
-            set(Calendar.MINUTE, 59)
-            set(Calendar.SECOND, 59)
-            set(Calendar.MILLISECOND, 999)
-        }.timeInMillis
     }
 
     private fun showExplorerResultsPopup(
@@ -390,7 +406,7 @@ class MainActivity : AppCompatActivity() {
 
         if (items.isEmpty()) {
             listBox.addView(TextView(this).apply {
-                text = "No calls matched this date range & duration."
+                text = "No calls matched this filter."
                 setTextColor(Color.DKGRAY)
             })
         } else {
