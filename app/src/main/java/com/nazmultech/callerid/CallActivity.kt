@@ -14,6 +14,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 
 class CallActivity : AppCompatActivity() {
@@ -66,6 +67,14 @@ class CallActivity : AppCompatActivity() {
 
         val (avatarFrame, avatarImage) = AvatarLoader.create3DFrame(this, sizePx = 280, accentHex = "#38BDF8")
         AvatarLoader.loadInto(this, photoUrl, avatarImage)
+        avatarFrame.setOnClickListener {
+            val shownUrl = if (photoUrl.isBlank()) "(No URL saved)" else photoUrl
+            AlertDialog.Builder(this)
+                .setTitle(name)
+                .setMessage(shownUrl)
+                .setPositiveButton("Close", null)
+                .show()
+        }
 
         val nameView = TextView(this).apply {
             text = name
