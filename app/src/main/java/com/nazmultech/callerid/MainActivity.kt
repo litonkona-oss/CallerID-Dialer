@@ -7,9 +7,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.Environment
 import android.telecom.TelecomManager
 import android.text.InputType
 import android.view.Gravity
@@ -25,6 +27,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -47,6 +50,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var prevBtn: Button
     private lateinit var nextBtn: Button
     private lateinit var pageLabel: TextView
+
+    private lateinit var dialpadDrawer: LinearLayout
+    private lateinit var dialDisplay: EditText
+    private var isDialpadOpen = false
 
     private val cardPalette = listOf(
         "#EEF2FF" to "#3730A3",
@@ -100,27 +107,29 @@ class MainActivity : AppCompatActivity() {
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            setPadding(24, 24, 24, 18)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#0F172A"), Color.parseColor("#1E293B"))
+                intArrayOf(Color.parseColor("#090D16"), Color.parseColor("#1E293B"))
             )
         }
 
         val headerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 24, 28, 24)
-            background = makeCardBg("#2563EB", "#1D4ED8", radius = 28f)
+            setPadding(28, 22, 28, 22)
+            background = makeCardBg("#1D4ED8", "#60A5FA", radius = 26f)
+            elevation = 10f
         }
         headerCard.addView(TextView(this).apply {
             text = "Nazmul's Smart Caller Tool"
             textSize = 21f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
         })
         statusText = TextView(this).apply {
-            textSize = 14f
+            textSize = 13f
             setTextColor(Color.parseColor("#DBEAFE"))
-            setPadding(0, 6, 0, 0)
+            setPadding(0, 4, 0, 0)
         }
         headerCard.addView(statusText)
 
@@ -132,7 +141,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { topMargin = 12 }
+            ).apply { topMargin = 10 }
         }
         loadProgressLabel = TextView(this).apply {
             textSize = 13f
@@ -151,22 +160,29 @@ class MainActivity : AppCompatActivity() {
 
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 14, 0, 0)
+            setPadding(0, 12, 0, 0)
         }
         val roleBtn = makeActionBtn("Default App", "#7C3AED").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
             setOnClickListener { requestDefaultDialer() }
         }
         val importBtn = makeActionBtn("Import", "#059669").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 8 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 6; rightMargin = 6
+            }
             setOnClickListener { filePicker.launch("text/*") }
+        }
+        val exportBtn = makeActionBtn("Backup", "#4F46E5").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
+            setOnClickListener { showExportDialog() }
         }
         row1.addView(roleBtn)
         row1.addView(importBtn)
+        row1.addView(exportBtn)
 
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 10, 0, 0)
+            setPadding(0, 8, 0, 0)
         }
         val addBtn = makeActionBtn("+ Add", "#D97706").apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 4 }
@@ -198,18 +214,18 @@ class MainActivity : AppCompatActivity() {
             hint = "Multiple words (name / number)..."
             setTextColor(Color.parseColor("#0F172A"))
             setHintTextColor(Color.parseColor("#64748B"))
-            setPadding(24, 20, 24, 20)
-            background = makeCardBg("#F8FAFC", "#E2E8F0", radius = 20f)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 10 }
+            setPadding(22, 18, 22, 18)
+            background = makeCardBg("#F8FAFC", "#CBD5E1", radius = 18f)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
         }
         val searchBtn = makeActionBtn("Search", "#0284C7").apply {
-            setPadding(26, 20, 26, 20)
+            setPadding(24, 18, 24, 18)
             setOnClickListener { performSearch(searchInput.text.toString(), page = 0) }
         }
         val searchRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 14, 0, 10)
+            setPadding(0, 12, 0, 8)
             addView(searchInput)
             addView(searchBtn)
         }
@@ -217,7 +233,7 @@ class MainActivity : AppCompatActivity() {
         val pagerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 0, 0, 10)
+            setPadding(0, 0, 0, 8)
         }
         prevBtn = makeActionBtn("Prev", "#334155").apply {
             textSize = 12f
@@ -245,6 +261,20 @@ class MainActivity : AppCompatActivity() {
             addView(resultsContainer)
         }
 
+        dialpadDrawer = buildFloatingDialpad()
+
+        val toggleDialpadBtn = makeActionBtn("⌨ Quick T9 Dialpad", "#0F766E").apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 8 }
+            setOnClickListener {
+                isDialpadOpen = !isDialpadOpen
+                dialpadDrawer.visibility = if (isDialpadOpen) View.VISIBLE else View.GONE
+                text = if (isDialpadOpen) "▼ Hide T9 Dialpad" else "⌨ Quick T9 Dialpad"
+            }
+        }
+
         root.addView(headerCard)
         root.addView(progressBox)
         root.addView(row1)
@@ -252,10 +282,132 @@ class MainActivity : AppCompatActivity() {
         root.addView(searchRow)
         root.addView(pagerRow)
         root.addView(scroll)
+        root.addView(dialpadDrawer)
+        root.addView(toggleDialpadBtn)
         setContentView(root)
 
         UnlockManager.verifyAndShowLockIfNeeded(this) {
             initializeAfterUnlock()
+        }
+    }
+
+    private fun buildFloatingDialpad(): LinearLayout {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(16, 14, 16, 14)
+            background = makeCardBg("#111827", "#38BDF8", radius = 22f)
+            elevation = 16f
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 8 }
+        }
+
+        dialDisplay = EditText(this).apply {
+            hint = "Dial number or T9..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#94A3B8"))
+            textSize = 18f
+            gravity = Gravity.CENTER
+            background = makeCardBg("#1E293B", "#475569", radius = 14f)
+            setPadding(16, 12, 16, 12)
+        }
+        box.addView(dialDisplay)
+
+        val keys = listOf(
+            listOf("1" to "", "2" to "ABC", "3" to "DEF"),
+            listOf("4" to "GHI", "5" to "JKL", "6" to "MNO"),
+            listOf("7" to "PQRS", "8" to "TUV", "9" to "WXYZ"),
+            listOf("*" to "", "0" to "+", "#" to "")
+        )
+
+        for (rowKeys in keys) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { topMargin = 6 }
+            }
+            for ((digit, sub) in rowKeys) {
+                val btn = Button(this).apply {
+                    text = if (sub.isEmpty()) digit else "$digit\n$sub"
+                    textSize = 12f
+                    isAllCaps = false
+                    setTextColor(Color.WHITE)
+                    background = makeCardBg("#1F2937", "#334155", radius = 12f)
+                    layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        rightMargin = 6
+                    }
+                    setOnClickListener {
+                        dialDisplay.append(digit)
+                        searchInput.setText(dialDisplay.text.toString())
+                        performSearch(dialDisplay.text.toString(), 0)
+                    }
+                }
+                row.addView(btn)
+            }
+            box.addView(row)
+        }
+
+        val actionRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = 8 }
+        }
+        actionRow.addView(makeEqualBtn("⌫ Back", "#475569").apply {
+            setOnClickListener {
+                val s = dialDisplay.text.toString()
+                if (s.isNotEmpty()) {
+                    val next = s.dropLast(1)
+                    dialDisplay.setText(next)
+                    searchInput.setText(next)
+                }
+            }
+        })
+        actionRow.addView(makeEqualBtn("Call", "#16A34A").apply {
+            setOnClickListener {
+                val num = dialDisplay.text.toString().trim()
+                if (num.isNotEmpty()) placeCall(num)
+            }
+        })
+        actionRow.addView(makeEqualBtn("Clear", "#DC2626", isLast = true).apply {
+            setOnClickListener {
+                dialDisplay.setText("")
+                searchInput.setText("")
+            }
+        })
+        box.addView(actionRow)
+        return box
+    }
+
+    private fun showExportDialog() {
+        AlertDialog.Builder(this)
+            .setTitle("Backup / Export Contacts")
+            .setMessage("Choose format to save in Music/CallerBackups/:")
+            .setPositiveButton("Export a~b~c (.txt)") { _, _ ->
+                saveBackupFile("abc", CallerDb.exportAsABC(this))
+            }
+            .setNegativeButton("Export CSV (.csv)") { _, _ ->
+                saveBackupFile("csv", CallerDb.exportAsCsv(this))
+            }
+            .setNeutralButton("Cancel", null)
+            .show()
+    }
+
+    private fun saveBackupFile(ext: String, content: String) {
+        try {
+            val baseDir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
+            val dir = File(baseDir, "CallerBackups").apply { mkdirs() }
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val outFile = File(dir, "contacts_$stamp.$ext")
+            outFile.writeText(content, Charsets.UTF_8)
+            Toast.makeText(this, "Saved: ${outFile.absolutePath}", Toast.LENGTH_LONG).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -402,6 +554,8 @@ class MainActivity : AppCompatActivity() {
         subtitle: String,
         items: List<CallHistoryItem>
     ) {
+        val summary = CallHistoryHelper.summarize(items)
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
@@ -410,18 +564,53 @@ class MainActivity : AppCompatActivity() {
         card.addView(TextView(this).apply {
             text = title
             textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
         })
         card.addView(TextView(this).apply {
             text = subtitle
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.parseColor("#475569"))
-            setPadding(0, 4, 0, 14)
+            setPadding(0, 2, 0, 10)
         })
+
+        val analyticsBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(16, 12, 16, 12)
+            background = makeCardBg("#0F172A", "#0D9488", radius = 18f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 12 }
+        }
+        analyticsBox.addView(TextView(this).apply {
+            text = "Analytics • Calls: ${summary.totalCalls} • Talk: ${CallHistoryHelper.formatTotalTalkTime(summary.totalDurationSec)}"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#5EEAD4"))
+        })
+        analyticsBox.addView(TextView(this).apply {
+            text = "In: ${summary.incomingCount}  Out: ${summary.outgoingCount}  Missed: ${summary.missedCount}  Rej: ${summary.rejectedCount}"
+            textSize = 12f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setPadding(0, 4, 0, 0)
+        })
+        if (summary.topCallers.isNotEmpty()) {
+            val topText = summary.topCallers.joinToString(" | ") {
+                "${it.name.take(12)} (${it.totalSec}s)"
+            }
+            analyticsBox.addView(TextView(this).apply {
+                text = "Top: $topText"
+                textSize = 11f
+                setTextColor(Color.parseColor("#FDE68A"))
+                setPadding(0, 4, 0, 0)
+            })
+        }
+        card.addView(analyticsBox)
 
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 950)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 820)
             addView(listBox)
         }
         val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
@@ -457,11 +646,20 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 col.addView(TextView(this).apply {
-                    text = "${item.resolvedName} (${item.number})\n" +
-                        "${item.typeLabel} • ${CallHistoryHelper.formatDuration(item.durationSec)}\n" +
-                        item.timeLabel
-                    textSize = 13f
+                    text = item.resolvedName
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.parseColor("#0F172A"))
+                })
+                col.addView(TextView(this).apply {
+                    text = "${item.number} • ${item.typeLabel} • ${CallHistoryHelper.formatDuration(item.durationSec)}"
+                    textSize = 12f
+                    setTextColor(Color.parseColor(accentHex))
+                })
+                col.addView(TextView(this).apply {
+                    text = item.timeLabel
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#475569"))
                 })
                 val actions = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -556,7 +754,6 @@ class MainActivity : AppCompatActivity() {
             totalMatches = 0
             currentPage = 0
             updatePagerUi()
-            Toast.makeText(this, "Type one or more words first", Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -607,17 +804,31 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
+            val nameParts = entry.name.split(",", limit = 2)
+            val primaryName = nameParts[0].trim()
+            val subtitleInfo = if (nameParts.size > 1) nameParts[1].trim() else ""
             val starPrefix = if (entry.isBookmarked) "★ " else ""
+
             infoCol.addView(TextView(this).apply {
-                text = "$starPrefix${entry.name}"
-                textSize = 17f
+                text = "$starPrefix$primaryName"
+                textSize = 18f
+                setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.parseColor("#0F172A"))
             })
+            if (subtitleInfo.isNotEmpty()) {
+                infoCol.addView(TextView(this).apply {
+                    text = subtitleInfo
+                    textSize = 13f
+                    setTextColor(Color.parseColor("#475569"))
+                    setPadding(0, 2, 0, 2)
+                })
+            }
             infoCol.addView(TextView(this).apply {
                 text = entry.rawPhone
                 textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
                 setTextColor(Color.parseColor(accentHex))
-                setPadding(0, 4, 0, 0)
+                setPadding(0, 2, 0, 0)
             })
 
             val historyIconBtn = Button(this).apply {
@@ -711,6 +922,7 @@ class MainActivity : AppCompatActivity() {
         card.addView(TextView(this).apply {
             text = "Bookmarked Numbers (${bookmarks.size})"
             textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
             setPadding(0, 0, 0, 14)
         })
@@ -752,9 +964,15 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 col.addView(TextView(this).apply {
-                    text = "★ ${entry.name}\n${entry.rawPhone}"
-                    textSize = 14f
+                    text = "★ ${entry.name}"
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.parseColor("#0F172A"))
+                })
+                col.addView(TextView(this).apply {
+                    text = entry.rawPhone
+                    textSize = 13f
+                    setTextColor(Color.parseColor(accentHex))
                 })
                 val actions = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -881,6 +1099,7 @@ class MainActivity : AppCompatActivity() {
             text = label
             textSize = 12f
             isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = makeCardBg(colorHex, colorHex, radius = 18f)
         }
