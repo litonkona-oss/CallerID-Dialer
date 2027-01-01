@@ -469,18 +469,16 @@ class MainActivity : AppCompatActivity() {
         ensurePermissions()
 
         if (CallerDb.count(this) == 0) {
-            showProgress("Initial load from caller_data.txt...", 0)
+            showProgress("Downloading caller directory...", 0)
             Thread {
-                val seeded = CallerDb.ensureBundledAssetsImported(this) { done, total ->
+                val result = CallerDb.ensureRemoteDataImported(this) { done, total ->
                     val pct = ((done * 100f) / total.coerceAtLeast(1)).toInt()
                     runOnUiThread { showProgress("Initial load: $done / $total", pct) }
                 }
                 runOnUiThread {
                     hideProgress()
                     updateCount()
-                    if (seeded > 0) {
-                        Toast.makeText(this, "Loaded $seeded bundled contacts", Toast.LENGTH_SHORT).show()
-                    }
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
                 }
             }.start()
         }
