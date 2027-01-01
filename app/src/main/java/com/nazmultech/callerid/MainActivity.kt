@@ -37,6 +37,30 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
 
+data class PresentationModel(
+    val id: Int,
+    val title: String,
+    val subtitle: String,
+    val screenBgStart: String,
+    val screenBgEnd: String,
+    val headerBg: String,
+    val headerStroke: String,
+    val headerText: String,
+    val headerSubText: String,
+    val searchBg: String,
+    val searchStroke: String,
+    val searchText: String,
+    val searchHint: String,
+    val dialpadBg: String,
+    val dialpadStroke: String,
+    val dialKeyBg: String,
+    val dialKeyStroke: String,
+    val cardRadius: Float,
+    val cardStrokeWidth: Int,
+    val cardElevation: Float,
+    val palette: List<Pair<String, String>>
+)
+
 class MainActivity : AppCompatActivity() {
 
     private val pageSize = 20
@@ -48,7 +72,166 @@ class MainActivity : AppCompatActivity() {
     private var pendingBackupContent: String? = null
     private var pendingBackupCount: Int = 0
 
+    private val presentationModels = listOf(
+        PresentationModel(
+            id = 0,
+            title = "1. Cyber Night",
+            subtitle = "Sharp neon edges & dark telemetry",
+            screenBgStart = "#050816",
+            screenBgEnd = "#0F172A",
+            headerBg = "#0EA5E9",
+            headerStroke = "#67E8F9",
+            headerText = "#FFFFFF",
+            headerSubText = "#E0F2FE",
+            searchBg = "#0F172A",
+            searchStroke = "#22D3EE",
+            searchText = "#F8FAFC",
+            searchHint = "#94A3B8",
+            dialpadBg = "#090D16",
+            dialpadStroke = "#22D3EE",
+            dialKeyBg = "#111827",
+            dialKeyStroke = "#0284C7",
+            cardRadius = 12f,
+            cardStrokeWidth = 4,
+            cardElevation = 12f,
+            palette = listOf(
+                "#0F172A" to "#22D3EE",
+                "#111827" to "#38BDF8",
+                "#1E1B4B" to "#818CF8",
+                "#06283D" to "#47B5FF",
+                "#172554" to "#60A5FA",
+                "#083344" to "#2DD4BF"
+            )
+        ),
+        PresentationModel(
+            id = 1,
+            title = "2. Royal Glass",
+            subtitle = "Deep violet layers & luminous cards",
+            screenBgStart = "#1E1035",
+            screenBgEnd = "#3B0764",
+            headerBg = "#7E22CE",
+            headerStroke = "#E9D5FF",
+            headerText = "#FFFFFF",
+            headerSubText = "#F3E8FF",
+            searchBg = "#FAF5FF",
+            searchStroke = "#C084FC",
+            searchText = "#3B0764",
+            searchHint = "#7E22CE",
+            dialpadBg = "#2E1065",
+            dialpadStroke = "#D8B4FE",
+            dialKeyBg = "#3B0764",
+            dialKeyStroke = "#A855F7",
+            cardRadius = 30f,
+            cardStrokeWidth = 3,
+            cardElevation = 10f,
+            palette = listOf(
+                "#FAF5FF" to "#7E22CE",
+                "#FDF4FF" to "#C026D3",
+                "#EEF2FF" to "#4F46E5",
+                "#FCE7F3" to "#DB2777",
+                "#F3E8FF" to "#6B21A8",
+                "#EDE9FE" to "#5B21B6"
+            )
+        ),
+        PresentationModel(
+            id = 2,
+            title = "3. Emerald Editorial",
+            subtitle = "Crisp academic forest & mint layout",
+            screenBgStart = "#062C22",
+            screenBgEnd = "#134E4A",
+            headerBg = "#047857",
+            headerStroke = "#6EE7B7",
+            headerText = "#FFFFFF",
+            headerSubText = "#D1FAE5",
+            searchBg = "#ECFDF5",
+            searchStroke = "#10B981",
+            searchText = "#064E3B",
+            searchHint = "#047857",
+            dialpadBg = "#064E3B",
+            dialpadStroke = "#34D399",
+            dialKeyBg = "#022C22",
+            dialKeyStroke = "#059669",
+            cardRadius = 18f,
+            cardStrokeWidth = 3,
+            cardElevation = 6f,
+            palette = listOf(
+                "#ECFDF5" to "#047857",
+                "#F0FDFA" to "#0F766E",
+                "#F7FEE7" to "#4D7C0F",
+                "#FFFFFF" to "#059669",
+                "#D1FAE5" to "#065F46",
+                "#CCFBF1" to "#115E59"
+            )
+        ),
+        PresentationModel(
+            id = 3,
+            title = "4. Sunset Warm",
+            subtitle = "Amber glow & cozy rounded cards",
+            screenBgStart = "#2A0A18",
+            screenBgEnd = "#431407",
+            headerBg = "#C2410C",
+            headerStroke = "#FDBA74",
+            headerText = "#FFF7ED",
+            headerSubText = "#FFEDD5",
+            searchBg = "#FFF7ED",
+            searchStroke = "#FB923C",
+            searchText = "#431407",
+            searchHint = "#9A3412",
+            dialpadBg = "#27110B",
+            dialpadStroke = "#FB923C",
+            dialKeyBg = "#431407",
+            dialKeyStroke = "#EA580C",
+            cardRadius = 26f,
+            cardStrokeWidth = 3,
+            cardElevation = 9f,
+            palette = listOf(
+                "#FFF7ED" to "#C2410C",
+                "#FEF2F2" to "#DC2626",
+                "#FFFBEB" to "#B45309",
+                "#FDF2F8" to "#BE185D",
+                "#FFEDD5" to "#9A3412",
+                "#FEE2E2" to "#B91C1C"
+            )
+        ),
+        PresentationModel(
+            id = 4,
+            title = "5. Minimal Paper",
+            subtitle = "Clean daylight sheet & high readability",
+            screenBgStart = "#F1F5F9",
+            screenBgEnd = "#E2E8F0",
+            headerBg = "#0F172A",
+            headerStroke = "#475569",
+            headerText = "#FFFFFF",
+            headerSubText = "#CBD5E1",
+            searchBg = "#FFFFFF",
+            searchStroke = "#94A3B8",
+            searchText = "#0F172A",
+            searchHint = "#64748B",
+            dialpadBg = "#E2E8F0",
+            dialpadStroke = "#64748B",
+            dialKeyBg = "#FFFFFF",
+            dialKeyStroke = "#334155",
+            cardRadius = 14f,
+            cardStrokeWidth = 2,
+            cardElevation = 3f,
+            palette = listOf(
+                "#FFFFFF" to "#0F172A",
+                "#F8FAFC" to "#1E40AF",
+                "#FFFFFF" to "#0F766E",
+                "#F8FAFC" to "#7E22CE",
+                "#FFFFFF" to "#B45309",
+                "#F8FAFC" to "#BE123C"
+            )
+        )
+    )
+
+    private var activeModel: PresentationModel = presentationModels[1]
+
+    private lateinit var rootLayout: LinearLayout
+    private lateinit var headerCard: LinearLayout
+    private lateinit var headerTitleText: TextView
     private lateinit var statusText: TextView
+    private lateinit var modelBadgeText: TextView
     private lateinit var progressBox: LinearLayout
     private lateinit var loadProgressBar: ProgressBar
     private lateinit var loadProgressLabel: TextView
@@ -61,15 +244,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dialpadDrawer: LinearLayout
     private lateinit var dialDisplay: EditText
     private var isDialpadOpen = false
-
-    private val cardPalette = listOf(
-        "#EEF2FF" to "#3730A3",
-        "#ECFDF5" to "#065F46",
-        "#FEF3C7" to "#92400E",
-        "#FCE7F3" to "#9D174D",
-        "#E0F2FE" to "#075985",
-        "#F3E8FF" to "#6B21A8"
-    )
 
     private val permsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -111,39 +285,49 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val root = LinearLayout(this).apply {
+        val savedId = getSharedPreferences("ui_presentation_prefs", Context.MODE_PRIVATE)
+            .getInt("model_id", 1)
+        activeModel = presentationModels.firstOrNull { it.id == savedId } ?: presentationModels[1]
+
+        buildUi()
+
+        UnlockManager.verifyAndShowLockIfNeeded(this) {
+            initializeAfterUnlock()
+        }
+    }
+
+    private fun buildUi() {
+        rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 18)
-            background = GradientDrawable(
-                GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#090D16"), Color.parseColor("#1E293B"))
-            )
         }
 
-        val headerCard = LinearLayout(this).apply {
+        headerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(28, 22, 28, 22)
-            background = makeCardBg("#1D4ED8", "#60A5FA", radius = 26f)
-            elevation = 10f
         }
-        headerCard.addView(TextView(this).apply {
+        headerTitleText = TextView(this).apply {
             text = "Nazmul's Smart Caller Tool"
             textSize = 21f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-        })
+        }
         statusText = TextView(this).apply {
             textSize = 13f
-            setTextColor(Color.parseColor("#DBEAFE"))
             setPadding(0, 4, 0, 0)
         }
+        modelBadgeText = TextView(this).apply {
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, 6, 0, 0)
+        }
+        headerCard.addView(headerTitleText)
         headerCard.addView(statusText)
+        headerCard.addView(modelBadgeText)
 
         progressBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(16, 12, 16, 12)
-            background = makeCardBg("#1E293B", "#38BDF8", radius = 16f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -169,22 +353,29 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 12, 0, 0)
         }
         val roleBtn = makeActionBtn("Default App", "#7C3AED").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 4 }
             setOnClickListener { requestDefaultDialer() }
         }
         val importBtn = makeActionBtn("Import", "#059669").apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                leftMargin = 6; rightMargin = 6
+                leftMargin = 4; rightMargin = 4
             }
             setOnClickListener { importFromPhoneContacts() }
         }
         val exportBtn = makeActionBtn("Backup", "#4F46E5").apply {
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                leftMargin = 4; rightMargin = 4
+            }
             setOnClickListener { showExportDialog() }
+        }
+        val modelBtn = makeActionBtn("Model", "#EC4899").apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 4 }
+            setOnClickListener { showPresentationModelDialog() }
         }
         row1.addView(roleBtn)
         row1.addView(importBtn)
         row1.addView(exportBtn)
+        row1.addView(modelBtn)
 
         val row2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -218,10 +409,7 @@ class MainActivity : AppCompatActivity() {
 
         searchInput = EditText(this).apply {
             hint = "Multiple words (name / number)..."
-            setTextColor(Color.parseColor("#0F172A"))
-            setHintTextColor(Color.parseColor("#64748B"))
             setPadding(22, 18, 22, 18)
-            background = makeCardBg("#F8FAFC", "#CBD5E1", radius = 18f)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { rightMargin = 8 }
         }
         val searchBtn = makeActionBtn("Search", "#0284C7").apply {
@@ -248,7 +436,6 @@ class MainActivity : AppCompatActivity() {
         }
         pageLabel = TextView(this).apply {
             text = "Page 0 / 0"
-            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
@@ -281,19 +468,68 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        root.addView(headerCard)
-        root.addView(progressBox)
-        root.addView(row1)
-        root.addView(row2)
-        root.addView(searchRow)
-        root.addView(pagerRow)
-        root.addView(scroll)
-        root.addView(dialpadDrawer)
-        root.addView(toggleDialpadBtn)
-        setContentView(root)
+        rootLayout.addView(headerCard)
+        rootLayout.addView(progressBox)
+        rootLayout.addView(row1)
+        rootLayout.addView(row2)
+        rootLayout.addView(searchRow)
+        rootLayout.addView(pagerRow)
+        rootLayout.addView(scroll)
+        rootLayout.addView(dialpadDrawer)
+        rootLayout.addView(toggleDialpadBtn)
+        setContentView(rootLayout)
 
-        UnlockManager.verifyAndShowLockIfNeeded(this) {
-            initializeAfterUnlock()
+        applyPresentationModel(activeModel, refreshResults = false)
+    }
+
+    private fun showPresentationModelDialog() {
+        val labels = presentationModels.map { m ->
+            val mark = if (m.id == activeModel.id) " ✓" else ""
+            "${m.title}$mark\n${m.subtitle}"
+        }.toTypedArray()
+
+        AlertDialog.Builder(this)
+            .setTitle("Choose Interface Model (5)")
+            .setItems(labels) { _, index ->
+                val chosen = presentationModels[index]
+                activeModel = chosen
+                getSharedPreferences("ui_presentation_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putInt("model_id", chosen.id)
+                    .apply()
+                applyPresentationModel(chosen, refreshResults = true)
+                Toast.makeText(this, "Applied ${chosen.title}", Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Close", null)
+            .show()
+    }
+
+    private fun applyPresentationModel(model: PresentationModel, refreshResults: Boolean) {
+        rootLayout.background = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor(model.screenBgStart), Color.parseColor(model.screenBgEnd))
+        )
+
+        headerCard.background = makeCardBg(model.headerBg, model.headerStroke, radius = model.cardRadius)
+        headerCard.elevation = model.cardElevation
+        headerTitleText.setTextColor(Color.parseColor(model.headerText))
+        statusText.setTextColor(Color.parseColor(model.headerSubText))
+        modelBadgeText.text = "Presentation: ${model.title}"
+        modelBadgeText.setTextColor(Color.parseColor(model.headerStroke))
+
+        progressBox.background = makeCardBg("#1E293B", model.headerStroke, radius = model.cardRadius / 1.5f)
+
+        searchInput.setTextColor(Color.parseColor(model.searchText))
+        searchInput.setHintTextColor(Color.parseColor(model.searchHint))
+        searchInput.background = makeCardBg(model.searchBg, model.searchStroke, radius = model.cardRadius / 1.3f)
+
+        pageLabel.setTextColor(if (model.id == 4) Color.parseColor("#0F172A") else Color.WHITE)
+
+        dialpadDrawer.background = makeCardBg(model.dialpadBg, model.dialpadStroke, radius = model.cardRadius)
+        dialDisplay.background = makeCardBg(model.dialKeyBg, model.dialKeyStroke, radius = model.cardRadius / 2f)
+
+        if (refreshResults && currentQuery.isNotBlank()) {
+            performSearch(currentQuery, currentPage)
         }
     }
 
@@ -396,7 +632,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
             setPadding(16, 14, 16, 14)
-            background = makeCardBg("#111827", "#38BDF8", radius = 22f)
+            background = makeCardBg(activeModel.dialpadBg, activeModel.dialpadStroke, radius = activeModel.cardRadius)
             elevation = 16f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -405,12 +641,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialDisplay = EditText(this).apply {
-            hint = "Dial number or T9..."
-            setTextColor(Color.WHITE)
+            hint = "Dial number..."
+            setTextColor(if (activeModel.id == 4) Color.parseColor("#0F172A") else Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
             textSize = 20f
             gravity = Gravity.CENTER
-            background = makeCardBg("#1E293B", "#475569", radius = 14f)
+            background = makeCardBg(activeModel.dialKeyBg, activeModel.dialKeyStroke, radius = 14f)
             setPadding(16, 12, 16, 12)
         }
         box.addView(dialDisplay)
@@ -435,16 +671,14 @@ class MainActivity : AppCompatActivity() {
                     text = formatKeypadLabel(digit, sub)
                     textSize = 14f
                     isAllCaps = false
-                    setTextColor(Color.WHITE)
+                    setTextColor(if (activeModel.id == 4) Color.parseColor("#0F172A") else Color.WHITE)
                     setPadding(4, 12, 4, 12)
-                    background = makeCardBg("#1F2937", "#334155", radius = 12f)
+                    background = makeCardBg(activeModel.dialKeyBg, activeModel.dialKeyStroke, radius = 12f)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                         rightMargin = 6
                     }
                     setOnClickListener {
                         dialDisplay.append(digit)
-                        searchInput.setText(dialDisplay.text.toString())
-                        performSearch(dialDisplay.text.toString(), 0)
                     }
                 }
                 row.addView(btn)
@@ -464,10 +698,16 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener {
                 val s = dialDisplay.text.toString()
                 if (s.isNotEmpty()) {
-                    val next = s.dropLast(1)
-                    dialDisplay.setText(next)
-                    searchInput.setText(next)
+                    dialDisplay.setText(s.dropLast(1))
                 }
+            }
+        })
+        actionRow.addView(makeEqualBtn("Search", "#0284C7").apply {
+            textSize = 13f
+            setOnClickListener {
+                val q = dialDisplay.text.toString().trim()
+                searchInput.setText(q)
+                performSearch(q, 0)
             }
         })
         actionRow.addView(makeEqualBtn("Call", "#16A34A").apply {
@@ -481,7 +721,6 @@ class MainActivity : AppCompatActivity() {
             textSize = 13f
             setOnClickListener {
                 dialDisplay.setText("")
-                searchInput.setText("")
             }
         })
         box.addView(actionRow)
@@ -493,38 +732,25 @@ class MainActivity : AppCompatActivity() {
         return if (query.isNotEmpty()) {
             CallerDb.searchMultiWordPaged(this, query, page = 0, pageSize = limit).first.take(limit)
         } else {
-            CallerDb.searchMultiWordPaged(this, " ", page = 0, pageSize = limit).first
-                .ifEmpty { CallerDb.getBookmarks(this).take(limit) }
-                .let {
-                    // Fallback to direct paged fetch when space query returns 0
-                    val (allFirstPage, _) = CallerDb.searchMultiWordPaged(this, "0", 0, 0)
-                    allFirstPage
-                }
-        }.let {
-            if (query.isNotEmpty()) {
-                CallerDb.searchMultiWordPaged(this, query, page = 0, pageSize = limit).first.take(limit)
-            } else {
-                // Fetch up to `limit` contacts directly from SQLite via searchMultiWordPaged with common tokens or all
-                val dbHelper = CallerSqliteHelper(applicationContext)
-                val list = mutableListOf<CallerEntry>()
-                dbHelper.readableDatabase.rawQuery(
-                    "SELECT phone_key, raw_phone, name, photo_url, is_bookmarked FROM callers ORDER BY is_bookmarked DESC, name ASC LIMIT ?",
-                    arrayOf(limit.toString())
-                ).use { c ->
-                    while (c.moveToNext()) {
-                        list.add(
-                            CallerEntry(
-                                phoneKey = c.getString(0),
-                                rawPhone = c.getString(1),
-                                name = c.getString(2),
-                                photoUrl = c.getString(3) ?: "",
-                                isBookmarked = c.getInt(4) == 1
-                            )
+            val dbHelper = CallerSqliteHelper(applicationContext)
+            val list = mutableListOf<CallerEntry>()
+            dbHelper.readableDatabase.rawQuery(
+                "SELECT phone_key, raw_phone, name, photo_url, is_bookmarked FROM callers ORDER BY is_bookmarked DESC, name ASC LIMIT ?",
+                arrayOf(limit.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    list.add(
+                        CallerEntry(
+                            phoneKey = c.getString(0),
+                            rawPhone = c.getString(1),
+                            name = c.getString(2),
+                            photoUrl = c.getString(3) ?: "",
+                            isBookmarked = c.getInt(4) == 1
                         )
-                    }
+                    )
                 }
-                list
             }
+            list
         }
     }
 
@@ -731,11 +957,12 @@ class MainActivity : AppCompatActivity() {
         isLargeWindow: Boolean = false
     ) {
         val summary = CallHistoryHelper.summarize(items)
+        val palette = activeModel.palette
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 24)
-            background = makeCardBg("#FFFFFF", "#0D9488", radius = 28f)
+            background = makeCardBg("#FFFFFF", activeModel.headerStroke, radius = activeModel.cardRadius)
         }
         card.addView(TextView(this).apply {
             text = title
@@ -753,7 +980,7 @@ class MainActivity : AppCompatActivity() {
         val analyticsBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(18, 14, 18, 14)
-            background = makeCardBg("#0F172A", "#0D9488", radius = 18f)
+            background = makeCardBg("#0F172A", activeModel.headerStroke, radius = 18f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -802,14 +1029,18 @@ class MainActivity : AppCompatActivity() {
             })
         } else {
             items.forEachIndexed { idx, item ->
-                val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
+                val (bgHex, accentHex) = palette[idx % palette.size]
                 val entry = CallerDb.lookup(this, item.number)
                 val resolvedPhoto = AvatarLoader.resolveUrl(entry?.photoUrl)
+                val isDarkCard = Color.luminance(Color.parseColor(bgHex)) < 0.25
+                val primaryTextColor = if (isDarkCard) Color.WHITE else Color.parseColor("#0F172A")
+                val secondaryTextColor = if (isDarkCard) Color.parseColor("#CBD5E1") else Color.parseColor("#475569")
+
                 val rowCard = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(20, 16, 20, 16)
-                    background = makeCardBg(bgHex, accentHex, radius = 20f)
+                    background = makeCardBg(bgHex, accentHex, radius = activeModel.cardRadius)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -829,7 +1060,7 @@ class MainActivity : AppCompatActivity() {
                     text = item.resolvedName
                     textSize = if (isLargeWindow) 18f else 15f
                     setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#0F172A"))
+                    setTextColor(primaryTextColor)
                 })
                 col.addView(TextView(this).apply {
                     text = "${item.number} • ${item.typeLabel} • ${CallHistoryHelper.formatDuration(item.durationSec)}"
@@ -839,7 +1070,7 @@ class MainActivity : AppCompatActivity() {
                 col.addView(TextView(this).apply {
                     text = item.timeLabel
                     textSize = if (isLargeWindow) 13f else 11f
-                    setTextColor(Color.parseColor("#475569"))
+                    setTextColor(secondaryTextColor)
                 })
                 val actions = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
@@ -950,21 +1181,25 @@ class MainActivity : AppCompatActivity() {
             resultsContainer.addView(TextView(this).apply {
                 text = "No matching entries found"
                 textSize = 16f
-                setTextColor(Color.WHITE)
+                setTextColor(if (activeModel.id == 4) Color.parseColor("#0F172A") else Color.WHITE)
                 setPadding(16, 24, 16, 24)
             })
             return
         }
 
+        val palette = activeModel.palette
         matches.forEachIndexed { index, entry ->
-            val (bgHex, accentHex) = cardPalette[index % cardPalette.size]
+            val (bgHex, accentHex) = palette[index % palette.size]
             val resolvedPhoto = AvatarLoader.resolveUrl(entry.photoUrl)
+            val isDarkCard = Color.luminance(Color.parseColor(bgHex)) < 0.25
+            val primaryTextColor = if (isDarkCard) Color.WHITE else Color.parseColor("#0F172A")
+            val secondaryTextColor = if (isDarkCard) Color.parseColor("#CBD5E1") else Color.parseColor("#475569")
 
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(20, 18, 20, 18)
-                background = makeCardBg(bgHex, accentHex, radius = 24f)
-                elevation = 8f
+                background = makeCardBg(bgHex, accentHex, radius = activeModel.cardRadius, strokeWidth = activeModel.cardStrokeWidth)
+                elevation = activeModel.cardElevation
                 layoutParams = LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT
@@ -996,13 +1231,13 @@ class MainActivity : AppCompatActivity() {
                 text = "$starPrefix$primaryName"
                 textSize = 18f
                 setTypeface(typeface, Typeface.BOLD)
-                setTextColor(Color.parseColor("#0F172A"))
+                setTextColor(primaryTextColor)
             })
             if (subtitleInfo.isNotEmpty()) {
                 infoCol.addView(TextView(this).apply {
                     text = subtitleInfo
                     textSize = 13f
-                    setTextColor(Color.parseColor("#475569"))
+                    setTextColor(secondaryTextColor)
                     setPadding(0, 2, 0, 2)
                 })
             }
@@ -1097,10 +1332,12 @@ class MainActivity : AppCompatActivity() {
 
     private fun showBookmarksPopupCard() {
         val bookmarks = CallerDb.getBookmarks(this)
+        val palette = activeModel.palette
+
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(26, 26, 26, 26)
-            background = makeCardBg("#FFFFFF", "#EAB308", radius = 28f)
+            background = makeCardBg("#FFFFFF", "#EAB308", radius = activeModel.cardRadius)
         }
         card.addView(TextView(this).apply {
             text = "Bookmarked Numbers (${bookmarks.size})"
@@ -1125,13 +1362,16 @@ class MainActivity : AppCompatActivity() {
             })
         } else {
             bookmarks.forEachIndexed { idx, entry ->
-                val (bgHex, accentHex) = cardPalette[idx % cardPalette.size]
+                val (bgHex, accentHex) = palette[idx % palette.size]
                 val resolvedPhoto = AvatarLoader.resolveUrl(entry.photoUrl)
+                val isDarkCard = Color.luminance(Color.parseColor(bgHex)) < 0.25
+                val primaryTextColor = if (isDarkCard) Color.WHITE else Color.parseColor("#0F172A")
+
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
                     setPadding(20, 16, 20, 16)
-                    background = makeCardBg(bgHex, accentHex, radius = 20f)
+                    background = makeCardBg(bgHex, accentHex, radius = activeModel.cardRadius)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
@@ -1151,7 +1391,7 @@ class MainActivity : AppCompatActivity() {
                     text = "★ ${entry.name}"
                     textSize = 18f
                     setTypeface(typeface, Typeface.BOLD)
-                    setTextColor(Color.parseColor("#0F172A"))
+                    setTextColor(primaryTextColor)
                 })
                 col.addView(TextView(this).apply {
                     text = entry.rawPhone
@@ -1274,10 +1514,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun makeCardBg(fillHex: String, strokeHex: String, radius: Float): GradientDrawable {
+    private fun makeCardBg(
+        fillHex: String,
+        strokeHex: String,
+        radius: Float,
+        strokeWidth: Int = 3
+    ): GradientDrawable {
         return GradientDrawable().apply {
             setColor(Color.parseColor(fillHex))
-            setStroke(3, Color.parseColor(strokeHex))
+            setStroke(strokeWidth, Color.parseColor(strokeHex))
             cornerRadius = radius
         }
     }
@@ -1289,7 +1534,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = makeCardBg(colorHex, colorHex, radius = 18f)
+            background = makeCardBg(colorHex, colorHex, radius = (activeModel.cardRadius * 0.7f).coerceIn(10f, 22f))
         }
     }
 
@@ -1299,7 +1544,7 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             isAllCaps = false
             setTextColor(Color.WHITE)
-            background = makeCardBg(colorHex, colorHex, radius = 12f)
+            background = makeCardBg(colorHex, colorHex, radius = (activeModel.cardRadius * 0.5f).coerceIn(8f, 16f))
             setPadding(4, 10, 4, 10)
             layoutParams = LinearLayout.LayoutParams(
                 0,
