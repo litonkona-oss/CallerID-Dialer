@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaRecorder
 import android.net.Uri
@@ -36,11 +37,13 @@ class CallActivity : AppCompatActivity() {
     private var isSpeaker = false
     private var isHeld = false
     private var isRecording = false
+    private var recordedCount = 0
     private var mediaRecorder: MediaRecorder? = null
     private var recordingFilePath: String = ""
 
     private var wakeLock: PowerManager.WakeLock? = null
     private var captionAnimator: ObjectAnimator? = null
+    private var pulseAnimator: ObjectAnimator? = null
     private lateinit var captionView: TextView
     private lateinit var timerView: TextView
     private lateinit var answerBtn: Button
@@ -78,7 +81,9 @@ class CallActivity : AppCompatActivity() {
 
         acquireScreenWakeLock()
 
-        val name = intent.getStringExtra("caller_name") ?: "Unknown Caller"
+        val rawName = intent.getStringExtra("caller_name") ?: "Unknown Caller"
+        val displayName = rawName.split(",", limit = 2)[0].trim()
+        val roleSubtitle = rawName.split(",", limit = 2).getOrNull(1)?.trim().orEmpty()
         val number = intent.getStringExtra("caller_number") ?: ""
         val photoUrl = AvatarLoader.resolveUrl(intent.getStringExtra("caller_photo"))
 
@@ -87,26 +92,44 @@ class CallActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#090D16"), Color.parseColor("#1E293B"))
+                intArrayOf(Color.parseColor("#060A13"), Color.parseColor("#0F172A"), Color.parseColor("#1E293B"))
             )
-            setPadding(40, 48, 40, 48)
+            setPadding(36, 44, 36, 40)
+        }
+
+        val statusPill = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(28, 14, 28, 14)
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#111827"))
+                setStroke(2, Color.parseColor("#38BDF8"))
+                cornerRadius = 40f
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 24 }
         }
 
         captionView = TextView(this).apply {
             text = "CALLING..."
-            textSize = 18f
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#38BDF8"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 8)
         }
 
         timerView = TextView(this).apply {
             text = "00:00"
-            textSize = 22f
-            setTextColor(Color.parseColor("#F8FAFC"))
+            textSize = 26f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 18)
+            setPadding(0, 2, 0, 0)
         }
+        statusPill.addView(captionView)
+        statusPill.addView(timerView)
 
         val (avatarFrame, avatarImage) = AvatarLoader.create3DFrame(this, sizePx = 280, accentHex = "#38BDF8")
         AvatarLoader.loadInto(this, photoUrl, avatarImage)
@@ -118,67 +141,88 @@ class CallActivity : AppCompatActivity() {
             }
         }
 
+        pulseAnimator = ObjectAnimator.ofFloat(avatarFrame, "scaleX", 1.0f, 1.04f).apply {
+            duration = 950
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+        ObjectAnimator.ofFloat(avatarFrame, "scaleY", 1.0f, 1.04f).apply {
+            duration = 950
+            repeatMode = ValueAnimator.REVERSE
+            repeatCount = ValueAnimator.INFINITE
+            start()
+        }
+
         val nameView = TextView(this).apply {
-            text = name
-            textSize = 30f
+            text = displayName
+            textSize = 28f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
             setPadding(0, 24, 0, 0)
         }
 
+        val subtitleView = TextView(this).apply {
+            text = roleSubtitle
+            visibility = if (roleSubtitle.isEmpty()) TextView.GONE else TextView.VISIBLE
+            textSize = 14f
+            setTextColor(Color.parseColor("#94A3B8"))
+            gravity = Gravity.CENTER
+            setPadding(0, 4, 0, 0)
+        }
+
         val numView = TextView(this).apply {
             text = number
-            textSize = 19f
-            setTextColor(Color.parseColor("#CBD5E1"))
+            textSize = 18f
+            setTextColor(Color.parseColor("#38BDF8"))
             gravity = Gravity.CENTER
-            setPadding(0, 8, 0, 32)
+            setPadding(0, 6, 0, 28)
         }
 
         val controlsRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 20)
+            setPadding(0, 0, 0, 18)
         }
 
-        val muteBtn = Button(this).apply {
-            text = "Mute"
+        val muteBtn = makeRoundControlBtn("Mute", "#334155").apply {
             setOnClickListener {
                 isMuted = !isMuted
                 MyInCallService.instance?.setMuted(isMuted)
                 text = if (isMuted) "Unmute" else "Mute"
+                setBackgroundColor(Color.parseColor(if (isMuted) "#7C3AED" else "#334155"))
             }
         }
 
-        val speakerBtn = Button(this).apply {
-            text = "Speaker"
+        val speakerBtn = makeRoundControlBtn("Speaker", "#334155").apply {
             setOnClickListener {
                 isSpeaker = !isSpeaker
                 val route = if (isSpeaker) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
                 MyInCallService.instance?.setAudioRoute(route)
                 text = if (isSpeaker) "Earpiece" else "Speaker"
+                setBackgroundColor(Color.parseColor(if (isSpeaker) "#0284C7" else "#334155"))
             }
         }
 
-        val holdBtn = Button(this).apply {
-            text = "Hold"
+        val holdBtn = makeRoundControlBtn("Hold", "#334155").apply {
             setOnClickListener {
                 val call = MyInCallService.currentCall ?: return@setOnClickListener
                 if (!isHeld) {
                     call.hold()
                     isHeld = true
                     text = "Unhold"
+                    setBackgroundColor(Color.parseColor("#D97706"))
                 } else {
                     call.unhold()
                     isHeld = false
                     text = "Hold"
+                    setBackgroundColor(Color.parseColor("#334155"))
                 }
             }
         }
 
-        recordBtn = Button(this).apply {
-            text = "Record"
-            setBackgroundColor(Color.parseColor("#475569"))
-            setTextColor(Color.WHITE)
+        recordBtn = makeRoundControlBtn("Record", "#475569").apply {
             setOnClickListener { toggleCallRecording(number) }
         }
 
@@ -189,8 +233,15 @@ class CallActivity : AppCompatActivity() {
 
         answerBtn = Button(this).apply {
             text = "Answer"
+            textSize = 16f
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
             setBackgroundColor(Color.parseColor("#16A34A"))
             setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 10 }
             setOnClickListener {
                 MyInCallService.stopRingtone()
                 MyInCallService.currentCall?.answer(0)
@@ -200,8 +251,15 @@ class CallActivity : AppCompatActivity() {
 
         val hangupBtn = Button(this).apply {
             text = "Reject / End"
+            textSize = 16f
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
             setBackgroundColor(Color.parseColor("#DC2626"))
             setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
             setOnClickListener {
                 MyInCallService.stopRingtone()
                 stopCallRecording(showToast = false)
@@ -217,10 +275,10 @@ class CallActivity : AppCompatActivity() {
             }
         }
 
-        root.addView(captionView)
-        root.addView(timerView)
+        root.addView(statusPill)
         root.addView(avatarFrame)
         root.addView(nameView)
+        root.addView(subtitleView)
         root.addView(numView)
         root.addView(controlsRow)
         root.addView(answerBtn)
@@ -240,6 +298,19 @@ class CallActivity : AppCompatActivity() {
                 } else {
                     applyCallCaption(call)
                 }
+            }
+        }
+    }
+
+    private fun makeRoundControlBtn(label: String, colorHex: String): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 11f
+            isAllCaps = false
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor(colorHex))
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                rightMargin = 6
             }
         }
     }
@@ -301,6 +372,7 @@ class CallActivity : AppCompatActivity() {
 
             mediaRecorder = recorder
             isRecording = true
+            recordedCount++
             recordBtn.text = "Stop Rec"
             recordBtn.setBackgroundColor(Color.parseColor("#DC2626"))
             Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show()
@@ -382,6 +454,7 @@ class CallActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        pulseAnimator?.cancel()
         captionAnimator?.cancel()
         stopCallRecording(showToast = false)
         stopCallTimer()
