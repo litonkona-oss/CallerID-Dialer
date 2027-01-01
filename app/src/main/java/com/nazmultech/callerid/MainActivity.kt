@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.text.InputType
 import android.view.Gravity
@@ -63,36 +64,6 @@ class MainActivity : AppCompatActivity() {
         "#E0F2FE" to "#075985",
         "#F3E8FF" to "#6B21A8"
     )
-
-    private val filePicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        uri ?: return@registerForActivityResult
-        showProgress("Validating & importing...", 0)
-        Thread {
-            try {
-                val content = contentResolver.openInputStream(uri)
-                    ?.bufferedReader(Charsets.UTF_8)
-                    ?.use { it.readText() }
-                    ?: ""
-                val result = CallerDb.mergeImportABC(this, content) { done, total ->
-                    val pct = ((done * 100f) / total.coerceAtLeast(1)).toInt()
-                    runOnUiThread { showProgress("Importing: $done / $total", pct) }
-                }
-                runOnUiThread {
-                    hideProgress()
-                    updateCount()
-                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                    if (result.ok && currentQuery.isNotBlank()) {
-                        performSearch(currentQuery, currentPage)
-                    }
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    hideProgress()
-                    Toast.makeText(this, "Import error: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }.start()
-    }
 
     private val permsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -170,7 +141,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = 6; rightMargin = 6
             }
-            setOnClickListener { filePicker.launch("text/*") }
+            setOnClickListener { importFromPhoneContacts() }
         }
         val exportBtn = makeActionBtn("Backup", "#4F46E5").apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { leftMargin = 6 }
@@ -289,6 +260,88 @@ class MainActivity : AppCompatActivity() {
         UnlockManager.verifyAndShowLockIfNeeded(this) {
             initializeAfterUnlock()
         }
+    }
+
+    private fun importFromPhoneContacts() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_CONTACTS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            ensurePermissions()
+            Toast.makeText(this, "Grant Contacts permission first, then tap Import again.", Toast.LENGTH_LONG).show()
+            return
+        }
+
+        showProgress("Reading phone contacts...", 0)
+        Thread {
+            try {
+                val sb = StringBuilder()
+                val projection = arrayOf(
+                    ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME
+                )
+
+                var readCount = 0
+                contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    projection,
+                    null,
+                    null,
+                    "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+                )?.use { cursor ->
+                    val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                    val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+
+                    while (cursor.moveToNext()) {
+                        val rawNum = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
+                        val rawName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
+
+                        val cleanPhone = rawNum.replace(Regex("[^0-9+]"), "").trim()
+                        val cleanName = rawName
+                            .replace("~", " ")
+                            .replace("\n", " ")
+                            .replace("\r", " ")
+                            .trim()
+
+                        if (CallerDb.normalize(cleanPhone).length >= 6 && cleanName.isNotEmpty()) {
+                            sb.append(cleanPhone)
+                                .append("~")
+                                .append(cleanName)
+                                .append("~")
+                                .append(AvatarLoader.DEFAULT_AVATAR_URL)
+                                .append("\n")
+                            readCount++
+                        }
+                    }
+                }
+
+                if (readCount == 0) {
+                    runOnUiThread {
+                        hideProgress()
+                        Toast.makeText(this, "No valid phone contacts found.", Toast.LENGTH_LONG).show()
+                    }
+                    return@Thread
+                }
+
+                val result = CallerDb.mergeImportABC(this, sb.toString()) { done, total ->
+                    val pct = ((done * 100f) / total.coerceAtLeast(1)).toInt()
+                    runOnUiThread { showProgress("Importing phone contacts: $done / $total", pct) }
+                }
+
+                runOnUiThread {
+                    hideProgress()
+                    updateCount()
+                    Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                    if (result.ok && currentQuery.isNotBlank()) {
+                        performSearch(currentQuery, currentPage)
+                    }
+                }
+            } catch (e: Exception) {
+                runOnUiThread {
+                    hideProgress()
+                    Toast.makeText(this, "Import error: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.start()
     }
 
     private fun buildFloatingDialpad(): LinearLayout {
@@ -734,6 +787,7 @@ class MainActivity : AppCompatActivity() {
     private fun ensurePermissions() {
         val needed = listOf(
             Manifest.permission.CALL_PHONE,
+            Manifest.permission.READ_CONTACTS,
             Manifest.permission.READ_CALL_LOG,
             Manifest.permission.WRITE_CALL_LOG,
             Manifest.permission.READ_PHONE_STATE,
