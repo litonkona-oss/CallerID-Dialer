@@ -16,6 +16,23 @@ data class CallHistoryItem(
     val dateMs: Long
 )
 
+data class CallerStat(
+    val name: String,
+    val number: String,
+    val callCount: Int,
+    val totalSec: Long
+)
+
+data class CallAnalyticsSummary(
+    val totalCalls: Int,
+    val totalDurationSec: Long,
+    val incomingCount: Int,
+    val outgoingCount: Int,
+    val missedCount: Int,
+    val rejectedCount: Int,
+    val topCallers: List<CallerStat>
+)
+
 object CallHistoryHelper {
 
     fun loadRecent(context: Context, limit: Int = 50): List<CallHistoryItem> {
@@ -73,6 +90,58 @@ object CallHistoryHelper {
         val mins = s / 60L
         val rem = s % 60L
         return String.format(Locale.getDefault(), "%02d:%02d (%ds)", mins, rem, s)
+    }
+
+    fun formatTotalTalkTime(seconds: Long): String {
+        val s = seconds.coerceAtLeast(0L)
+        val h = s / 3600L
+        val m = (s % 3600L) / 60L
+        val sec = s % 60L
+        return String.format(Locale.getDefault(), "%02d:%02d:%02d", h, m, sec)
+    }
+
+    fun summarize(items: List<CallHistoryItem>): CallAnalyticsSummary {
+        var totalDur = 0L
+        var inc = 0
+        var out = 0
+        var mis = 0
+        var rej = 0
+        val grouped = LinkedHashMap<String, MutableList<CallHistoryItem>>()
+
+        for (item in items) {
+            totalDur += item.durationSec
+            when (item.typeLabel) {
+                "INCOMING" -> inc++
+                "OUTGOING" -> out++
+                "MISSED" -> mis++
+                "REJECTED" -> rej++
+            }
+            val key = CallerDb.normalize(item.number).ifEmpty { item.number }
+            grouped.getOrPut(key) { mutableListOf() }.add(item)
+        }
+
+        val top = grouped.values
+            .map { list ->
+                val first = list.first()
+                CallerStat(
+                    name = first.resolvedName,
+                    number = first.number,
+                    callCount = list.size,
+                    totalSec = list.sumOf { it.durationSec }
+                )
+            }
+            .sortedByDescending { it.totalSec }
+            .take(3)
+
+        return CallAnalyticsSummary(
+            totalCalls = items.size,
+            totalDurationSec = totalDur,
+            incomingCount = inc,
+            outgoingCount = out,
+            missedCount = mis,
+            rejectedCount = rej,
+            topCallers = top
+        )
     }
 
     private fun queryLogs(
