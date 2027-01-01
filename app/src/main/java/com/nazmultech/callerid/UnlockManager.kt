@@ -136,7 +136,7 @@ object UnlockManager {
             } else {
                 errorView.text =
                     "Wrong Unlock Key..ধরুন আপনার মোবাইল 017xxxxxxxx তাহলে unlock key পেতে আপনি " +
-                    "$BKASH_NUMBER নম্বরে 299 টাকা bkash করবেন এবং রেফারেন্স হিসেবে " +
+                    "$BKASH_NUMBER নম্বরে 399 টাকা bkash করবেন এবং রেফারেন্স হিসেবে " +
                     "$currentValue@017xxxxxxxx লিখে দেবেন ৷ কয়েক সেকেন্ডের মধ্যে Unlock key sms করা হবে ৷"
             }
         }
