@@ -88,6 +88,17 @@ object CallerDb {
         return Triple(phone, name, photoUrl)
     }
 
+    private fun parseFallbackAB(line: String): Triple<String, String, String>? {
+        val trimmed = line.trim()
+        if (!trimmed.contains("~")) return null
+        val parts = trimmed.split("~", limit = 2)
+        if (parts.size != 2) return null
+        val phone = parts[0].trim()
+        val name = parts[1].trim()
+        if (normalize(phone).length < 6 || name.isEmpty()) return null
+        return Triple(phone, name, AvatarLoader.DEFAULT_AVATAR_URL)
+    }
+
     fun ensureBundledAssetsImported(
         context: Context,
         onProgress: (processedLines: Int, totalLines: Int) -> Unit = { _, _ -> }
@@ -137,17 +148,6 @@ object CallerDb {
         } catch (_: Exception) {
             0
         }
-    }
-
-    private fun parseFallbackAB(line: String): Triple<String, String, String>? {
-        val trimmed = line.trim()
-        if (!trimmed.contains("~")) return null
-        val parts = trimmed.split("~", limit = 2)
-        if (parts.size != 2) return null
-        val phone = parts[0].trim()
-        val name = parts[1].trim()
-        if (normalize(phone).length < 6 || name.isEmpty()) return null
-        return Triple(phone, name, AvatarLoader.DEFAULT_AVATAR_URL)
     }
 
     fun mergeImportABC(
@@ -253,6 +253,41 @@ object CallerDb {
 
         val msg = "Imported $imported new contacts (skipped $skippedDuplicates duplicates, $skippedBlank blank)."
         return ImportResult(true, imported, skippedDuplicates, skippedBlank, msg)
+    }
+
+    fun exportAsABC(context: Context): String {
+        val sb = StringBuilder()
+        db(context).rawQuery(
+            "SELECT raw_phone, name, photo_url FROM callers ORDER BY is_bookmarked DESC, name ASC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                val phone = c.getString(0).orEmpty().replace("~", " ")
+                val name = c.getString(1).orEmpty().replace("~", " ")
+                val photo = AvatarLoader.resolveUrl(c.getString(2))
+                sb.append(phone).append('~').append(name).append('~').append(photo).append('\n')
+            }
+        }
+        return sb.toString()
+    }
+
+    fun exportAsCsv(context: Context): String {
+        fun esc(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
+        val sb = StringBuilder()
+        sb.append("phone_key,raw_phone,name,photo_url,is_bookmarked\n")
+        db(context).rawQuery(
+            "SELECT phone_key, raw_phone, name, photo_url, is_bookmarked FROM callers ORDER BY is_bookmarked DESC, name ASC",
+            null
+        ).use { c ->
+            while (c.moveToNext()) {
+                sb.append(esc(c.getString(0).orEmpty())).append(',')
+                    .append(esc(c.getString(1).orEmpty())).append(',')
+                    .append(esc(c.getString(2).orEmpty())).append(',')
+                    .append(esc(AvatarLoader.resolveUrl(c.getString(3)))).append(',')
+                    .append(c.getInt(4)).append('\n')
+            }
+        }
+        return sb.toString()
     }
 
     fun upsert(
