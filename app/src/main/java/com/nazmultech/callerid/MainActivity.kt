@@ -11,10 +11,13 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.text.InputType
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
+import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
 import android.widget.Button
@@ -28,7 +31,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -38,9 +40,13 @@ import kotlin.math.ceil
 class MainActivity : AppCompatActivity() {
 
     private val pageSize = 20
+    private val maxBackupEntries = 200
     private var currentQuery = ""
     private var currentPage = 0
     private var totalMatches = 0
+
+    private var pendingBackupContent: String? = null
+    private var pendingBackupCount: Int = 0
 
     private lateinit var statusText: TextView
     private lateinit var progressBox: LinearLayout
@@ -71,6 +77,35 @@ class MainActivity : AppCompatActivity() {
 
     private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         Toast.makeText(this, "Default caller role prompt finished", Toast.LENGTH_SHORT).show()
+    }
+
+    private val createBackupFileLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("*/*")
+    ) { uri: Uri? ->
+        val content = pendingBackupContent
+        val count = pendingBackupCount
+        pendingBackupContent = null
+        pendingBackupCount = 0
+
+        if (uri == null || content == null) {
+            Toast.makeText(this, "Backup cancelled", Toast.LENGTH_SHORT).show()
+            return@registerForActivityResult
+        }
+
+        try {
+            contentResolver.openOutputStream(uri, "wt")?.use { out ->
+                out.write(content.toByteArray(Charsets.UTF_8))
+                out.flush()
+            } ?: throw IllegalStateException("Could not open selected location")
+
+            Toast.makeText(
+                this,
+                "Saved $count contacts to selected location",
+                Toast.LENGTH_LONG
+            ).show()
+        } catch (e: Exception) {
+            Toast.makeText(this, "Backup failed: ${e.message}", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -344,6 +379,18 @@ class MainActivity : AppCompatActivity() {
         }.start()
     }
 
+    private fun formatKeypadLabel(digit: String, sub: String): SpannableString {
+        val full = if (sub.isEmpty()) digit else "$digit\n$sub"
+        return SpannableString(full).apply {
+            setSpan(StyleSpan(Typeface.BOLD), 0, digit.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            setSpan(RelativeSizeSpan(1.55f), 0, digit.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            if (sub.isNotEmpty()) {
+                val start = digit.length + 1
+                setSpan(RelativeSizeSpan(0.85f), start, full.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+    }
+
     private fun buildFloatingDialpad(): LinearLayout {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -361,7 +408,7 @@ class MainActivity : AppCompatActivity() {
             hint = "Dial number or T9..."
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#94A3B8"))
-            textSize = 18f
+            textSize = 20f
             gravity = Gravity.CENTER
             background = makeCardBg("#1E293B", "#475569", radius = 14f)
             setPadding(16, 12, 16, 12)
@@ -385,10 +432,11 @@ class MainActivity : AppCompatActivity() {
             }
             for ((digit, sub) in rowKeys) {
                 val btn = Button(this).apply {
-                    text = if (sub.isEmpty()) digit else "$digit\n$sub"
-                    textSize = 12f
+                    text = formatKeypadLabel(digit, sub)
+                    textSize = 14f
                     isAllCaps = false
                     setTextColor(Color.WHITE)
+                    setPadding(4, 12, 4, 12)
                     background = makeCardBg("#1F2937", "#334155", radius = 12f)
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                         rightMargin = 6
@@ -412,6 +460,7 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = 8 }
         }
         actionRow.addView(makeEqualBtn("⌫ Back", "#475569").apply {
+            textSize = 13f
             setOnClickListener {
                 val s = dialDisplay.text.toString()
                 if (s.isNotEmpty()) {
@@ -422,12 +471,14 @@ class MainActivity : AppCompatActivity() {
             }
         })
         actionRow.addView(makeEqualBtn("Call", "#16A34A").apply {
+            textSize = 13f
             setOnClickListener {
                 val num = dialDisplay.text.toString().trim()
                 if (num.isNotEmpty()) placeCall(num)
             }
         })
         actionRow.addView(makeEqualBtn("Clear", "#DC2626", isLast = true).apply {
+            textSize = 13f
             setOnClickListener {
                 dialDisplay.setText("")
                 searchInput.setText("")
@@ -437,31 +488,102 @@ class MainActivity : AppCompatActivity() {
         return box
     }
 
+    private fun getBackupEntries(limit: Int = maxBackupEntries): List<CallerEntry> {
+        val query = searchInput.text.toString().trim()
+        return if (query.isNotEmpty()) {
+            CallerDb.searchMultiWordPaged(this, query, page = 0, pageSize = limit).first.take(limit)
+        } else {
+            CallerDb.searchMultiWordPaged(this, " ", page = 0, pageSize = limit).first
+                .ifEmpty { CallerDb.getBookmarks(this).take(limit) }
+                .let {
+                    // Fallback to direct paged fetch when space query returns 0
+                    val (allFirstPage, _) = CallerDb.searchMultiWordPaged(this, "0", 0, 0)
+                    allFirstPage
+                }
+        }.let {
+            if (query.isNotEmpty()) {
+                CallerDb.searchMultiWordPaged(this, query, page = 0, pageSize = limit).first.take(limit)
+            } else {
+                // Fetch up to `limit` contacts directly from SQLite via searchMultiWordPaged with common tokens or all
+                val dbHelper = CallerSqliteHelper(applicationContext)
+                val list = mutableListOf<CallerEntry>()
+                dbHelper.readableDatabase.rawQuery(
+                    "SELECT phone_key, raw_phone, name, photo_url, is_bookmarked FROM callers ORDER BY is_bookmarked DESC, name ASC LIMIT ?",
+                    arrayOf(limit.toString())
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        list.add(
+                            CallerEntry(
+                                phoneKey = c.getString(0),
+                                rawPhone = c.getString(1),
+                                name = c.getString(2),
+                                photoUrl = c.getString(3) ?: "",
+                                isBookmarked = c.getInt(4) == 1
+                            )
+                        )
+                    }
+                }
+                list
+            }
+        }
+    }
+
+    private fun buildABCContent(entries: List<CallerEntry>): String {
+        val sb = StringBuilder()
+        for (e in entries) {
+            val phone = e.rawPhone.replace("~", " ").trim()
+            val name = e.name.replace("~", " ").trim()
+            val photo = AvatarLoader.resolveUrl(e.photoUrl)
+            sb.append(phone).append('~').append(name).append('~').append(photo).append('\n')
+        }
+        return sb.toString()
+    }
+
+    private fun buildCsvContent(entries: List<CallerEntry>): String {
+        fun esc(s: String): String = "\"" + s.replace("\"", "\"\"") + "\""
+        val sb = StringBuilder()
+        sb.append("phone_key,raw_phone,name,photo_url,is_bookmarked\n")
+        for (e in entries) {
+            sb.append(esc(e.phoneKey)).append(',')
+                .append(esc(e.rawPhone)).append(',')
+                .append(esc(e.name)).append(',')
+                .append(esc(AvatarLoader.resolveUrl(e.photoUrl))).append(',')
+                .append(if (e.isBookmarked) 1 else 0).append('\n')
+        }
+        return sb.toString()
+    }
+
     private fun showExportDialog() {
+        val entries = getBackupEntries(maxBackupEntries)
+        if (entries.isEmpty()) {
+            Toast.makeText(this, "No contacts available to backup", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val scopeLabel = if (searchInput.text.toString().trim().isNotEmpty()) {
+            "search result"
+        } else {
+            "saved contacts"
+        }
+
         AlertDialog.Builder(this)
-            .setTitle("Backup / Export Contacts")
-            .setMessage("Choose format to save in Music/CallerBackups/:")
+            .setTitle("Backup / Export (Max $maxBackupEntries)")
+            .setMessage("Exporting ${entries.size} entries from $scopeLabel. Choose format and pick save folder:")
             .setPositiveButton("Export a~b~c (.txt)") { _, _ ->
-                saveBackupFile("abc", CallerDb.exportAsABC(this))
+                launchSaveLocationPicker("txt", buildABCContent(entries), entries.size)
             }
             .setNegativeButton("Export CSV (.csv)") { _, _ ->
-                saveBackupFile("csv", CallerDb.exportAsCsv(this))
+                launchSaveLocationPicker("csv", buildCsvContent(entries), entries.size)
             }
             .setNeutralButton("Cancel", null)
             .show()
     }
 
-    private fun saveBackupFile(ext: String, content: String) {
-        try {
-            val baseDir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
-            val dir = File(baseDir, "CallerBackups").apply { mkdirs() }
-            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            val outFile = File(dir, "contacts_$stamp.$ext")
-            outFile.writeText(content, Charsets.UTF_8)
-            Toast.makeText(this, "Saved: ${outFile.absolutePath}", Toast.LENGTH_LONG).show()
-        } catch (e: Exception) {
-            Toast.makeText(this, "Export failed: ${e.message}", Toast.LENGTH_LONG).show()
-        }
+    private fun launchSaveLocationPicker(ext: String, content: String, count: Int) {
+        pendingBackupContent = content
+        pendingBackupCount = count
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        createBackupFileLauncher.launch("contacts_${count}_$stamp.$ext")
     }
 
     private fun initializeAfterUnlock() {
@@ -495,7 +617,8 @@ class MainActivity : AppCompatActivity() {
         showExplorerResultsPopup(
             title = "${entry.name} History (${items.size})",
             subtitle = entry.rawPhone,
-            items = items
+            items = items,
+            isLargeWindow = true
         )
     }
 
@@ -593,7 +716,8 @@ class MainActivity : AppCompatActivity() {
                 showExplorerResultsPopup(
                     title = "Explorer (${items.size}) • ≥${minSec}s",
                     subtitle = filterSummary,
-                    items = items
+                    items = items,
+                    isLargeWindow = true
                 )
             }
             .setNegativeButton("Cancel", null)
@@ -603,7 +727,8 @@ class MainActivity : AppCompatActivity() {
     private fun showExplorerResultsPopup(
         title: String,
         subtitle: String,
-        items: List<CallHistoryItem>
+        items: List<CallHistoryItem>,
+        isLargeWindow: Boolean = false
     ) {
         val summary = CallHistoryHelper.summarize(items)
 
@@ -614,54 +739,57 @@ class MainActivity : AppCompatActivity() {
         }
         card.addView(TextView(this).apply {
             text = title
-            textSize = 20f
+            textSize = if (isLargeWindow) 23f else 20f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
         })
         card.addView(TextView(this).apply {
             text = subtitle
-            textSize = 12f
+            textSize = if (isLargeWindow) 14f else 12f
             setTextColor(Color.parseColor("#475569"))
-            setPadding(0, 2, 0, 10)
+            setPadding(0, 4, 0, 12)
         })
 
         val analyticsBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(16, 12, 16, 12)
+            setPadding(18, 14, 18, 14)
             background = makeCardBg("#0F172A", "#0D9488", radius = 18f)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 12 }
+            ).apply { bottomMargin = 14 }
         }
         analyticsBox.addView(TextView(this).apply {
             text = "Analytics • Calls: ${summary.totalCalls} • Talk: ${CallHistoryHelper.formatTotalTalkTime(summary.totalDurationSec)}"
-            textSize = 13f
+            textSize = if (isLargeWindow) 15f else 13f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#5EEAD4"))
         })
         analyticsBox.addView(TextView(this).apply {
             text = "In: ${summary.incomingCount}  Out: ${summary.outgoingCount}  Missed: ${summary.missedCount}  Rej: ${summary.rejectedCount}"
-            textSize = 12f
+            textSize = if (isLargeWindow) 14f else 12f
             setTextColor(Color.parseColor("#E2E8F0"))
             setPadding(0, 4, 0, 0)
         })
         if (summary.topCallers.isNotEmpty()) {
             val topText = summary.topCallers.joinToString(" | ") {
-                "${it.name.take(12)} (${it.totalSec}s)"
+                "${it.name.take(14)} (${it.totalSec}s)"
             }
             analyticsBox.addView(TextView(this).apply {
                 text = "Top: $topText"
-                textSize = 11f
+                textSize = if (isLargeWindow) 13f else 11f
                 setTextColor(Color.parseColor("#FDE68A"))
                 setPadding(0, 4, 0, 0)
             })
         }
         card.addView(analyticsBox)
 
+        val scrollHeight = if (isLargeWindow) 1180 else 820
+        val avatarSize = if (isLargeWindow) 148 else 104
+
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 820)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, scrollHeight)
             addView(listBox)
         }
         val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
@@ -669,6 +797,7 @@ class MainActivity : AppCompatActivity() {
         if (items.isEmpty()) {
             listBox.addView(TextView(this).apply {
                 text = "No calls matched this filter."
+                textSize = if (isLargeWindow) 16f else 14f
                 setTextColor(Color.DKGRAY)
             })
         } else {
@@ -679,47 +808,49 @@ class MainActivity : AppCompatActivity() {
                 val rowCard = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(18, 14, 18, 14)
+                    setPadding(20, 16, 20, 16)
                     background = makeCardBg(bgHex, accentHex, radius = 20f)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = 12 }
+                    ).apply { bottomMargin = 14 }
                 }
-                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 104, accentHex = accentHex)
+                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = avatarSize, accentHex = accentHex)
                 AvatarLoader.loadInto(this, resolvedPhoto, avatar)
                 openUrlOnClick(frame, resolvedPhoto)
 
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        leftMargin = 14
+                        leftMargin = 16
                     }
                 }
                 col.addView(TextView(this).apply {
                     text = item.resolvedName
-                    textSize = 15f
+                    textSize = if (isLargeWindow) 18f else 15f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.parseColor("#0F172A"))
                 })
                 col.addView(TextView(this).apply {
                     text = "${item.number} • ${item.typeLabel} • ${CallHistoryHelper.formatDuration(item.durationSec)}"
-                    textSize = 12f
+                    textSize = if (isLargeWindow) 14f else 12f
                     setTextColor(Color.parseColor(accentHex))
                 })
                 col.addView(TextView(this).apply {
                     text = item.timeLabel
-                    textSize = 11f
+                    textSize = if (isLargeWindow) 13f else 11f
                     setTextColor(Color.parseColor("#475569"))
                 })
                 val actions = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 8, 0, 0)
+                    setPadding(0, 10, 0, 0)
                 }
                 actions.addView(makeEqualBtn("Call", "#16A34A").apply {
+                    textSize = if (isLargeWindow) 13f else 11f
                     setOnClickListener { dialog.dismiss(); placeCall(item.number) }
                 })
                 actions.addView(makeEqualBtn("SMS", "#2563EB", isLast = true).apply {
+                    textSize = if (isLargeWindow) 13f else 11f
                     setOnClickListener { dialog.dismiss(); openSms(item.number) }
                 })
                 col.addView(actions)
@@ -968,20 +1099,20 @@ class MainActivity : AppCompatActivity() {
         val bookmarks = CallerDb.getBookmarks(this)
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 24, 24, 24)
+            setPadding(26, 26, 26, 26)
             background = makeCardBg("#FFFFFF", "#EAB308", radius = 28f)
         }
         card.addView(TextView(this).apply {
             text = "Bookmarked Numbers (${bookmarks.size})"
-            textSize = 20f
+            textSize = 23f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#0F172A"))
-            setPadding(0, 0, 0, 14)
+            setPadding(0, 0, 0, 16)
         })
 
         val listBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 900)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 1180)
             addView(listBox)
         }
         val dialog = AlertDialog.Builder(this).setView(card).setPositiveButton("Close", null).create()
@@ -989,6 +1120,7 @@ class MainActivity : AppCompatActivity() {
         if (bookmarks.isEmpty()) {
             listBox.addView(TextView(this).apply {
                 text = "No bookmarked numbers yet."
+                textSize = 16f
                 setTextColor(Color.DKGRAY)
             })
         } else {
@@ -998,45 +1130,48 @@ class MainActivity : AppCompatActivity() {
                 val row = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(18, 14, 18, 14)
+                    setPadding(20, 16, 20, 16)
                     background = makeCardBg(bgHex, accentHex, radius = 20f)
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
-                    ).apply { bottomMargin = 12 }
+                    ).apply { bottomMargin = 14 }
                 }
-                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 112, accentHex = accentHex)
+                val (frame, avatar) = AvatarLoader.create3DFrame(this, sizePx = 156, accentHex = accentHex)
                 AvatarLoader.loadInto(this, resolvedPhoto, avatar)
                 openUrlOnClick(frame, resolvedPhoto)
 
                 val col = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        leftMargin = 14
+                        leftMargin = 16
                     }
                 }
                 col.addView(TextView(this).apply {
                     text = "★ ${entry.name}"
-                    textSize = 15f
+                    textSize = 18f
                     setTypeface(typeface, Typeface.BOLD)
                     setTextColor(Color.parseColor("#0F172A"))
                 })
                 col.addView(TextView(this).apply {
                     text = entry.rawPhone
-                    textSize = 13f
+                    textSize = 15f
                     setTextColor(Color.parseColor(accentHex))
                 })
                 val actions = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
-                    setPadding(0, 8, 0, 0)
+                    setPadding(0, 10, 0, 0)
                 }
                 actions.addView(makeEqualBtn("Call", "#16A34A").apply {
+                    textSize = 13f
                     setOnClickListener { dialog.dismiss(); placeCall(entry.rawPhone) }
                 })
                 actions.addView(makeEqualBtn("SMS", "#2563EB").apply {
+                    textSize = 13f
                     setOnClickListener { dialog.dismiss(); openSms(entry.rawPhone) }
                 })
                 actions.addView(makeEqualBtn("Unstar", "#CA8A04", isLast = true).apply {
+                    textSize = 13f
                     setOnClickListener {
                         CallerDb.setBookmarked(this@MainActivity, entry.phoneKey, false)
                         updateCount()
@@ -1111,7 +1246,8 @@ class MainActivity : AppCompatActivity() {
         showExplorerResultsPopup(
             title = "Call History Popup",
             subtitle = "Recent ${items.size} calls",
-            items = items
+            items = items,
+            isLargeWindow = true
         )
     }
 
