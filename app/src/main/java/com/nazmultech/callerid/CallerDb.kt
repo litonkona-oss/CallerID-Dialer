@@ -66,7 +66,7 @@ object CallerDb {
     // Option A: caller_data.txt stays inside public_html/caller_store/ (blocked by .htaccess)
     // and is only read server-side by caller_seed.php after token + rate-limit checks.
     const val SEED_ENDPOINT_URL = "https://nazmultech.com/api/caller_seed.php"
-    private const val SEED_API_KEY = "REPLACE_WITH_LONG_RANDOM_SECRET"
+    private const val SEED_API_KEY = "8hago8f4c8a2e71b0d6e35c19a4f82e7b0d3c6a1f9e4b2d8c7a5e1f3b6d9c0a2e4f8b"
 
     private var helper: CallerSqliteHelper? = null
 
