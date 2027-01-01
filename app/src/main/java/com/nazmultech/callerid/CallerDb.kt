@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.net.HttpURLConnection
+import java.net.URL
 
 data class CallerEntry(
     val phoneKey: String,
@@ -61,6 +63,11 @@ class CallerSqliteHelper(context: Context) :
 }
 
 object CallerDb {
+    // Option A: caller_data.txt stays inside public_html/caller_store/ (blocked by .htaccess)
+    // and is only read server-side by caller_seed.php after token + rate-limit checks.
+    const val SEED_ENDPOINT_URL = "https://nazmultech.com/api/caller_seed.php"
+    private const val SEED_API_KEY = "REPLACE_WITH_LONG_RANDOM_SECRET"
+
     private var helper: CallerSqliteHelper? = null
 
     private fun db(context: Context): SQLiteDatabase {
@@ -147,6 +154,49 @@ object CallerDb {
             imported
         } catch (_: Exception) {
             0
+        }
+    }
+
+    fun ensureRemoteDataImported(
+        context: Context,
+        endpointUrl: String = SEED_ENDPOINT_URL,
+        onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
+    ): ImportResult {
+        if (count(context) > 0) {
+            return ImportResult(true, 0, 0, 0, "Database already populated.")
+        }
+
+        val appId = UnlockManager.getOrCreateAppId(context)
+
+        return try {
+            val conn = (URL(endpointUrl).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+                setRequestProperty("Accept", "text/plain")
+                setRequestProperty("X-Caller-Key", SEED_API_KEY)
+                setRequestProperty("X-App-Id", appId.toString())
+            }
+
+            conn.outputStream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write("app_id=$appId")
+                writer.flush()
+            }
+
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) {
+                val code = conn.responseCode
+                conn.disconnect()
+                return ImportResult(false, 0, 0, 0, "Server rejected request (HTTP $code).")
+            }
+
+            val content = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+
+            mergeImportABC(context, content, onProgress)
+        } catch (e: Exception) {
+            ImportResult(false, 0, 0, 0, "Download failed: ${e.message}")
         }
     }
 
