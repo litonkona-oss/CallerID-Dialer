@@ -89,7 +89,7 @@ object CallerDb {
         if (parts.size != 3) return null
         val phone = parts[0].trim()
         val name = parts[1].trim()
-        val photoUrl = parts[2].trim()
+        val photoUrl = parts[2].trim().ifEmpty { AvatarLoader.DEFAULT_AVATAR_URL }
         if (normalize(phone).length < 6 || name.isEmpty()) return null
         if (!AvatarLoader.isValidHttpUrl(photoUrl)) return null
         return Triple(phone, name, photoUrl)
@@ -205,7 +205,8 @@ object CallerDb {
         content: String,
         onProgress: (processed: Int, total: Int) -> Unit = { _, _ -> }
     ): ImportResult {
-        val lines = content.lineSequence()
+        val cleanedContent = content.removePrefix("\uFEFF")
+        val lines = cleanedContent.lineSequence()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toList()
@@ -216,30 +217,21 @@ object CallerDb {
 
         val validRows = mutableListOf<Triple<String, String, String>>()
         var skippedBlank = 0
+        var skippedInvalid = 0
 
         for (line in lines) {
             val parts = line.split("~")
             if (parts.size != 3) {
-                return ImportResult(
-                    false,
-                    0,
-                    0,
-                    0,
-                    "Invalid format! Every row must have 3 parts: a~b~c."
-                )
+                skippedInvalid++
+                continue
             }
             val phone = parts[0].trim()
             val name = parts[1].trim()
-            val photoUrl = parts[2].trim()
+            val photoUrl = parts[2].trim().ifEmpty { AvatarLoader.DEFAULT_AVATAR_URL }
 
             if (normalize(phone).length < 6 || !AvatarLoader.isValidHttpUrl(photoUrl)) {
-                return ImportResult(
-                    false,
-                    0,
-                    0,
-                    0,
-                    "Invalid phone or URL in a~b~c file."
-                )
+                skippedInvalid++
+                continue
             }
 
             if (name.isEmpty()) {
@@ -251,7 +243,13 @@ object CallerDb {
         }
 
         if (validRows.isEmpty()) {
-            return ImportResult(false, 0, 0, skippedBlank, "No named contacts found to import.")
+            return ImportResult(
+                false,
+                0,
+                0,
+                skippedBlank,
+                "No valid a~b~c contacts found (skipped $skippedInvalid invalid, $skippedBlank blank)."
+            )
         }
 
         val database = db(context)
@@ -301,7 +299,7 @@ object CallerDb {
             database.endTransaction()
         }
 
-        val msg = "Imported $imported new contacts (skipped $skippedDuplicates duplicates, $skippedBlank blank)."
+        val msg = "Imported $imported new contacts (skipped $skippedDuplicates duplicates, $skippedBlank blank, $skippedInvalid invalid)."
         return ImportResult(true, imported, skippedDuplicates, skippedBlank, msg)
     }
 
