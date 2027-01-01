@@ -1,26 +1,26 @@
 package com.nazmultech.callerid
 
 import android.Manifest
-import android.animation.ObjectAnimator
-import android.animation.ValueAnimator
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.media.MediaRecorder
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.telecom.Call
-import android.telecom.CallAudioState
+import android.telecom.VideoProfile
 import android.view.Gravity
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -33,432 +33,309 @@ import java.util.Locale
 
 class CallActivity : AppCompatActivity() {
 
-    private var isMuted = false
-    private var isSpeaker = false
-    private var isHeld = false
-    private var isRecording = false
-    private var recordedCount = 0
-    private var mediaRecorder: MediaRecorder? = null
-    private var recordingFilePath: String = ""
+    private lateinit var statusBadge: TextView
+    private lateinit var timerText: TextView
+    private lateinit var nameText: TextView
+    private lateinit var subtitleText: TextView
+    private lateinit var numberText: TextView
+    private lateinit var avatarView: ImageView
 
-    private var wakeLock: PowerManager.WakeLock? = null
-    private var captionAnimator: ObjectAnimator? = null
-    private var pulseAnimator: ObjectAnimator? = null
-    private lateinit var captionView: TextView
-    private lateinit var timerView: TextView
     private lateinit var answerBtn: Button
+    private lateinit var muteBtn: Button
+    private lateinit var speakerBtn: Button
+    private lateinit var holdBtn: Button
     private lateinit var recordBtn: Button
 
-    private val timerHandler = Handler(Looper.getMainLooper())
-    private var callStartTimeMs = 0L
-    private var isTimerRunning = false
+    private var isMuted = false
+    private var isSpeaker = false
+    private var isOnHold = false
+    private var isConnected = false
+    private var isRecording = false
+    private var recorder: MediaRecorder? = null
+    private var recordingFilePath: String? = null
 
+    private var elapsedSec = 0
+    private val timerHandler = Handler(Looper.getMainLooper())
     private val timerRunnable = object : Runnable {
         override fun run() {
-            if (!isTimerRunning) return
-            val elapsedSec = ((System.currentTimeMillis() - callStartTimeMs) / 1000L).coerceAtLeast(0L)
-            val mins = elapsedSec / 60L
-            val secs = elapsedSec % 60L
-            timerView.text = String.format(Locale.getDefault(), "%02d:%02d", mins, secs)
+            if (isConnected) {
+                elapsedSec++
+                timerText.text = String.format(Locale.US, "%02d:%02d", elapsedSec / 60, elapsedSec % 60)
+            }
             timerHandler.postDelayed(this, 1000L)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-            setShowWhenLocked(true)
-            setTurnScreenOn(true)
-        }
-        @Suppress("DEPRECATION")
-        window.addFlags(
-            WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-                WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or
-                WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
-        )
-
-        acquireScreenWakeLock()
-
-        val rawName = intent.getStringExtra("caller_name") ?: "Unknown Caller"
-        val displayName = rawName.split(",", limit = 2)[0].trim()
-        val roleSubtitle = rawName.split(",", limit = 2).getOrNull(1)?.trim().orEmpty()
-        val number = intent.getStringExtra("caller_number") ?: ""
-        val photoUrl = AvatarLoader.resolveUrl(intent.getStringExtra("caller_photo"))
+        applyForegroundWindowFlags()
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(32, 56, 32, 42)
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(Color.parseColor("#060A13"), Color.parseColor("#0F172A"), Color.parseColor("#1E293B"))
+                intArrayOf(Color.parseColor("#0F172A"), Color.parseColor("#312E81"), Color.parseColor("#090D16"))
             )
-            setPadding(36, 44, 36, 40)
         }
 
-        val statusPill = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(28, 14, 28, 14)
-            background = GradientDrawable().apply {
-                setColor(Color.parseColor("#111827"))
-                setStroke(2, Color.parseColor("#38BDF8"))
-                cornerRadius = 40f
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 24 }
-        }
-
-        captionView = TextView(this).apply {
-            text = "CALLING..."
-            textSize = 16f
+        statusBadge = TextView(this).apply {
+            textSize = 14f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setPadding(28, 10, 28, 10)
+            background = makePillBg("#16A34A")
         }
 
-        timerView = TextView(this).apply {
+        timerText = TextView(this).apply {
             text = "00:00"
+            textSize = 18f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            setPadding(0, 10, 0, 20)
+        }
+
+        val (frame, img) = AvatarLoader.create3DFrame(this, sizePx = 220, accentHex = "#38BDF8")
+        avatarView = img
+
+        nameText = TextView(this).apply {
             textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
-            setPadding(0, 2, 0, 0)
-        }
-        statusPill.addView(captionView)
-        statusPill.addView(timerView)
-
-        val (avatarFrame, avatarImage) = AvatarLoader.create3DFrame(this, sizePx = 280, accentHex = "#38BDF8")
-        AvatarLoader.loadInto(this, photoUrl, avatarImage)
-        avatarFrame.setOnClickListener {
-            try {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(photoUrl)))
-            } catch (_: Exception) {
-                Toast.makeText(this, "Could not open browser", Toast.LENGTH_SHORT).show()
-            }
+            setPadding(0, 22, 0, 4)
         }
 
-        pulseAnimator = ObjectAnimator.ofFloat(avatarFrame, "scaleX", 1.0f, 1.04f).apply {
-            duration = 950
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            start()
-        }
-        ObjectAnimator.ofFloat(avatarFrame, "scaleY", 1.0f, 1.04f).apply {
-            duration = 950
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            start()
-        }
-
-        val nameView = TextView(this).apply {
-            text = displayName
-            textSize = 28f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            setPadding(0, 24, 0, 0)
-        }
-
-        val subtitleView = TextView(this).apply {
-            text = roleSubtitle
-            visibility = if (roleSubtitle.isEmpty()) TextView.GONE else TextView.VISIBLE
+        subtitleText = TextView(this).apply {
             textSize = 14f
-            setTextColor(Color.parseColor("#94A3B8"))
+            setTextColor(Color.parseColor("#CBD5E1"))
             gravity = Gravity.CENTER
-            setPadding(0, 4, 0, 0)
         }
 
-        val numView = TextView(this).apply {
-            text = number
+        numberText = TextView(this).apply {
             textSize = 18f
-            setTextColor(Color.parseColor("#38BDF8"))
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
             gravity = Gravity.CENTER
             setPadding(0, 6, 0, 28)
         }
 
-        val controlsRow = LinearLayout(this).apply {
+        val togglesRow1 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        muteBtn = makeCallBtn("Mute", "#334155").apply { setOnClickListener { toggleMute() } }
+        speakerBtn = makeCallBtn("Speaker", "#334155").apply { setOnClickListener { toggleSpeaker() } }
+        holdBtn = makeCallBtn("Hold", "#334155").apply { setOnClickListener { toggleHold() } }
+        togglesRow1.addView(muteBtn)
+        togglesRow1.addView(speakerBtn)
+        togglesRow1.addView(holdBtn)
+
+        val togglesRow2 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 18)
+            setPadding(0, 14, 0, 26)
         }
+        recordBtn = makeCallBtn("Record", "#D97706").apply { setOnClickListener { toggleRecording() } }
+        togglesRow2.addView(recordBtn)
 
-        val muteBtn = makeRoundControlBtn("Mute", "#334155").apply {
-            setOnClickListener {
-                isMuted = !isMuted
-                MyInCallService.instance?.setMuted(isMuted)
-                text = if (isMuted) "Unmute" else "Mute"
-                setBackgroundColor(Color.parseColor(if (isMuted) "#7C3AED" else "#334155"))
-            }
-        }
+        val primaryRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        answerBtn = makeCallBtn("Answer", "#16A34A").apply { setOnClickListener { answerCall() } }
+        val rejectBtn = makeCallBtn("Reject / End", "#DC2626").apply { setOnClickListener { endOrRejectCall() } }
+        primaryRow.addView(answerBtn)
+        primaryRow.addView(rejectBtn)
 
-        val speakerBtn = makeRoundControlBtn("Speaker", "#334155").apply {
-            setOnClickListener {
-                isSpeaker = !isSpeaker
-                val route = if (isSpeaker) CallAudioState.ROUTE_SPEAKER else CallAudioState.ROUTE_EARPIECE
-                MyInCallService.instance?.setAudioRoute(route)
-                text = if (isSpeaker) "Earpiece" else "Speaker"
-                setBackgroundColor(Color.parseColor(if (isSpeaker) "#0284C7" else "#334155"))
-            }
-        }
-
-        val holdBtn = makeRoundControlBtn("Hold", "#334155").apply {
-            setOnClickListener {
-                val call = MyInCallService.currentCall ?: return@setOnClickListener
-                if (!isHeld) {
-                    call.hold()
-                    isHeld = true
-                    text = "Unhold"
-                    setBackgroundColor(Color.parseColor("#D97706"))
-                } else {
-                    call.unhold()
-                    isHeld = false
-                    text = "Hold"
-                    setBackgroundColor(Color.parseColor("#334155"))
-                }
-            }
-        }
-
-        recordBtn = makeRoundControlBtn("Record", "#475569").apply {
-            setOnClickListener { toggleCallRecording(number) }
-        }
-
-        controlsRow.addView(muteBtn)
-        controlsRow.addView(speakerBtn)
-        controlsRow.addView(holdBtn)
-        controlsRow.addView(recordBtn)
-
-        answerBtn = Button(this).apply {
-            text = "Answer"
-            textSize = 16f
-            isAllCaps = false
-            setTypeface(typeface, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#16A34A"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { bottomMargin = 10 }
-            setOnClickListener {
-                MyInCallService.stopRingtone()
-                MyInCallService.currentCall?.answer(0)
-                markConnectedUi()
-            }
-        }
-
-        val hangupBtn = Button(this).apply {
-            text = "Reject / End"
-            textSize = 16f
-            isAllCaps = false
-            setTypeface(typeface, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#DC2626"))
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            )
-            setOnClickListener {
-                MyInCallService.stopRingtone()
-                stopCallRecording(showToast = false)
-                stopCallTimer()
-                val call = MyInCallService.currentCall
-                if (call?.state == Call.STATE_RINGING) {
-                    call.reject(false, null)
-                } else {
-                    call?.disconnect()
-                }
-                releaseWakeLock()
-                finish()
-            }
-        }
-
-        root.addView(statusPill)
-        root.addView(avatarFrame)
-        root.addView(nameView)
-        root.addView(subtitleView)
-        root.addView(numView)
-        root.addView(controlsRow)
-        root.addView(answerBtn)
-        root.addView(hangupBtn)
+        root.addView(statusBadge)
+        root.addView(timerText)
+        root.addView(frame)
+        root.addView(nameText)
+        root.addView(subtitleText)
+        root.addView(numberText)
+        root.addView(togglesRow1)
+        root.addView(togglesRow2)
+        root.addView(primaryRow)
         setContentView(root)
 
-        applyCallCaption(MyInCallService.currentCall)
-
-        MyInCallService.onCallStateChanged = { call ->
-            runOnUiThread {
-                if (call == null || call.state == Call.STATE_DISCONNECTED) {
-                    MyInCallService.stopRingtone()
-                    stopCallRecording(showToast = false)
-                    stopCallTimer()
-                    releaseWakeLock()
-                    finish()
-                } else {
-                    applyCallCaption(call)
-                }
-            }
-        }
-    }
-
-    private fun makeRoundControlBtn(label: String, colorHex: String): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 11f
-            isAllCaps = false
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor(colorHex))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                rightMargin = 6
-            }
-        }
-    }
-
-    private fun markConnectedUi() {
-        answerBtn.text = "Connected"
-        answerBtn.setBackgroundColor(Color.parseColor("#2563EB"))
-        startCallTimer()
-    }
-
-    private fun startCallTimer() {
-        if (isTimerRunning) return
-        callStartTimeMs = System.currentTimeMillis()
-        isTimerRunning = true
+        bindIntentData(intent)
         timerHandler.post(timerRunnable)
     }
 
-    private fun stopCallTimer() {
-        isTimerRunning = false
-        timerHandler.removeCallbacks(timerRunnable)
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyForegroundWindowFlags()
+        bindIntentData(intent)
     }
 
-    private fun toggleCallRecording(number: String) {
+    private fun applyForegroundWindowFlags() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+            val kgm = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
+            kgm.requestDismissKeyguard(this, null)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun bindIntentData(intent: Intent) {
+        val number = intent.getStringExtra("phone_number").orEmpty()
+        val isIncoming = intent.getBooleanExtra("is_incoming", false)
+        val state = intent.getIntExtra("call_state", Call.STATE_RINGING)
+
+        val entry = CallerDb.lookup(this, number)
+        val parts = (entry?.name ?: "").split(",", limit = 2)
+        nameText.text = parts[0].trim().ifEmpty { number.ifBlank { "Unknown Caller" } }
+        subtitleText.text = if (parts.size > 1) parts[1].trim() else ""
+        numberText.text = number
+
+        val photoUrl = AvatarLoader.resolveUrl(entry?.photoUrl)
+        AvatarLoader.loadInto(this, photoUrl, avatarView)
+
+        isConnected = state == Call.STATE_ACTIVE
+        if (isConnected) {
+            statusBadge.text = "CONNECTED"
+            statusBadge.background = makePillBg("#2563EB")
+            answerBtn.text = "Connected"
+            answerBtn.background = makePillBg("#2563EB")
+        } else if (isIncoming) {
+            statusBadge.text = "INCOMING CALL"
+            statusBadge.background = makePillBg("#16A34A")
+            answerBtn.text = "Answer"
+            answerBtn.background = makePillBg("#16A34A")
+        } else {
+            statusBadge.text = "OUTGOING CALL"
+            statusBadge.background = makePillBg("#0284C7")
+            answerBtn.text = "Connected"
+            answerBtn.background = makePillBg("#2563EB")
+        }
+    }
+
+    private fun answerCall() {
+        val call = MyInCallService.activeCall
+        try {
+            call?.answer(VideoProfile.STATE_AUDIO_ONLY)
+        } catch (_: Exception) {
+        }
+        isConnected = true
+        statusBadge.text = "CONNECTED"
+        statusBadge.background = makePillBg("#2563EB")
+        answerBtn.text = "Connected"
+        answerBtn.background = makePillBg("#2563EB")
+    }
+
+    private fun endOrRejectCall() {
+        stopRecordingIfActive()
+        val call = MyInCallService.activeCall
+        try {
+            if (call?.state == Call.STATE_RINGING) {
+                call.reject(false, null)
+            } else {
+                call?.disconnect()
+            }
+        } catch (_: Exception) {
+        }
+        finish()
+    }
+
+    private fun toggleMute() {
+        isMuted = !isMuted
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        am.isMicrophoneMute = isMuted
+        muteBtn.text = if (isMuted) "Unmute" else "Mute"
+    }
+
+    private fun toggleSpeaker() {
+        isSpeaker = !isSpeaker
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        @Suppress("DEPRECATION")
+        am.isSpeakerphoneOn = isSpeaker
+        speakerBtn.text = if (isSpeaker) "Earpiece" else "Speaker"
+    }
+
+    private fun toggleHold() {
+        val call = MyInCallService.activeCall
+        isOnHold = !isOnHold
+        try {
+            if (isOnHold) call?.hold() else call?.unhold()
+        } catch (_: Exception) {
+        }
+        holdBtn.text = if (isOnHold) "Unhold" else "Hold"
+    }
+
+    private fun toggleRecording() {
         if (isRecording) {
-            stopCallRecording(showToast = true)
+            stopRecordingIfActive()
             return
         }
-
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            Toast.makeText(this, "Grant Microphone permission first", Toast.LENGTH_SHORT).show()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            Toast.makeText(this, "Microphone permission required", Toast.LENGTH_SHORT).show()
             return
         }
-
         try {
             val baseDir = getExternalFilesDir(Environment.DIRECTORY_MUSIC) ?: filesDir
-            val recDir = File(baseDir, "CallRecordings").apply { mkdirs() }
+            val dir = File(baseDir, "CallRecordings").apply { mkdirs() }
             val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-            val cleanNum = number.replace(Regex("[^0-9+]"), "").ifEmpty { "call" }
-            val outFile = File(recDir, "rec_${cleanNum}_$stamp.m4a")
-            recordingFilePath = outFile.absolutePath
+            val outFile = File(dir, "call_$stamp.m4a")
 
-            val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MediaRecorder(this)
-            } else {
-                @Suppress("DEPRECATION")
-                MediaRecorder()
-            }
-
-            recorder.apply {
+            @Suppress("DEPRECATION")
+            recorder = MediaRecorder().apply {
                 setAudioSource(MediaRecorder.AudioSource.MIC)
                 setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setOutputFile(recordingFilePath)
+                setOutputFile(outFile.absolutePath)
                 prepare()
                 start()
             }
-
-            mediaRecorder = recorder
+            recordingFilePath = outFile.absolutePath
             isRecording = true
-            recordedCount++
             recordBtn.text = "Stop Rec"
-            recordBtn.setBackgroundColor(Color.parseColor("#DC2626"))
+            recordBtn.background = makePillBg("#DC2626")
             Toast.makeText(this, "Recording started", Toast.LENGTH_SHORT).show()
         } catch (e: Exception) {
             Toast.makeText(this, "Record failed: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
-    private fun stopCallRecording(showToast: Boolean) {
-        if (!isRecording && mediaRecorder == null) return
+    private fun stopRecordingIfActive() {
+        if (!isRecording) return
         try {
-            mediaRecorder?.stop()
-        } catch (_: Exception) {
-        } finally {
-            try {
-                mediaRecorder?.release()
-            } catch (_: Exception) {
-            }
-            mediaRecorder = null
-            isRecording = false
-            recordBtn.text = "Record"
-            recordBtn.setBackgroundColor(Color.parseColor("#475569"))
-            if (showToast && recordingFilePath.isNotEmpty()) {
-                Toast.makeText(this, "Saved: $recordingFilePath", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun applyCallCaption(call: Call?) {
-        val (label, colorHex) = when (call?.state) {
-            Call.STATE_RINGING -> "◀ INCOMING CALL..." to "#22C55E"
-            Call.STATE_DIALING, Call.STATE_CONNECTING -> "▶ OUTGOING CALL..." to "#38BDF8"
-            Call.STATE_ACTIVE -> {
-                markConnectedUi()
-                "● CONNECTED" to "#A78BFA"
-            }
-            Call.STATE_HOLDING -> "❚❚ ON HOLD" to "#F59E0B"
-            Call.STATE_DISCONNECTED -> "✕ CALL ENDED" to "#EF4444"
-            else -> "▶ CALLING..." to "#38BDF8"
-        }
-
-        captionView.text = label
-        captionView.setTextColor(Color.parseColor(colorHex))
-
-        captionAnimator?.cancel()
-        captionAnimator = ObjectAnimator.ofFloat(captionView, "alpha", 0.25f, 1.0f).apply {
-            duration = 650
-            repeatMode = ValueAnimator.REVERSE
-            repeatCount = ValueAnimator.INFINITE
-            start()
-        }
-    }
-
-    private fun acquireScreenWakeLock() {
-        try {
-            val pm = getSystemService(PowerManager::class.java)
-            @Suppress("DEPRECATION")
-            val wl = pm.newWakeLock(
-                PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
-                    PowerManager.ACQUIRE_CAUSES_WAKEUP or
-                    PowerManager.ON_AFTER_RELEASE,
-                "CallerID:IncomingWakeLock"
-            )
-            wl.acquire(25_000L)
-            wakeLock = wl
+            recorder?.stop()
         } catch (_: Exception) {
         }
+        try {
+            recorder?.release()
+        } catch (_: Exception) {
+        }
+        recorder = null
+        isRecording = false
+        recordBtn.text = "Record"
+        recordBtn.background = makePillBg("#D97706")
+        recordingFilePath?.let {
+            Toast.makeText(this, "Saved: $it", Toast.LENGTH_LONG).show()
+        }
+        recordingFilePath = null
     }
 
-    private fun releaseWakeLock() {
-        try {
-            if (wakeLock?.isHeld == true) {
-                wakeLock?.release()
-            }
-        } catch (_: Exception) {
-        } finally {
-            wakeLock = null
+    private fun makePillBg(hex: String): GradientDrawable = GradientDrawable().apply {
+        setColor(Color.parseColor(hex))
+        cornerRadius = 999f
+    }
+
+    private fun makeCallBtn(label: String, hex: String): Button = Button(this).apply {
+        text = label
+        isAllCaps = false
+        setTextColor(Color.WHITE)
+        background = makePillBg(hex)
+        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            rightMargin = 8
         }
     }
 
     override fun onDestroy() {
-        pulseAnimator?.cancel()
-        captionAnimator?.cancel()
-        stopCallRecording(showToast = false)
-        stopCallTimer()
-        releaseWakeLock()
+        timerHandler.removeCallbacks(timerRunnable)
+        stopRecordingIfActive()
         super.onDestroy()
     }
 }
