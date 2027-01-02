@@ -195,6 +195,7 @@ class CallActivity : AppCompatActivity() {
 
         isConnected = state == Call.STATE_ACTIVE
         if (isConnected) {
+            MyInCallService.stopRinging()
             statusBadge.text = "CONNECTED"
             statusBadge.background = makePillBg("#2563EB")
             answerBtn.text = "Connected"
@@ -205,6 +206,7 @@ class CallActivity : AppCompatActivity() {
             answerBtn.text = "Answer"
             answerBtn.background = makePillBg("#16A34A")
         } else {
+            MyInCallService.stopRinging()
             statusBadge.text = "OUTGOING CALL"
             statusBadge.background = makePillBg("#0284C7")
             answerBtn.text = "Connected"
@@ -213,6 +215,7 @@ class CallActivity : AppCompatActivity() {
     }
 
     private fun answerCall() {
+        MyInCallService.stopRinging()
         val call = MyInCallService.activeCall
         try {
             call?.answer(VideoProfile.STATE_AUDIO_ONLY)
@@ -226,6 +229,7 @@ class CallActivity : AppCompatActivity() {
     }
 
     private fun endOrRejectCall() {
+        MyInCallService.stopRinging()
         stopRecordingIfActive()
         val call = MyInCallService.activeCall
         try {
@@ -335,6 +339,7 @@ class CallActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         timerHandler.removeCallbacks(timerRunnable)
+        MyInCallService.stopRinging()
         stopRecordingIfActive()
         super.onDestroy()
     }
