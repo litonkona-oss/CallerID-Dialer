@@ -253,8 +253,18 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestMultiplePermissions()
     ) { }
 
-    private val roleLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        Toast.makeText(this, "Default caller role prompt finished", Toast.LENGTH_SHORT).show()
+    private val roleLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val tm = getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+        val isDefault = tm.defaultDialerPackage == packageName
+        val msg = when {
+            isDefault -> "Nazmul's Smart Caller Tool is now Default Caller App"
+            result.resultCode == RESULT_OK -> "Default caller updated"
+            else -> "Default caller prompt dismissed (code ${result.resultCode})"
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        updateCount()
     }
 
     private val createBackupFileLauncher = registerForActivityResult(
@@ -552,7 +562,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, 18)
         })
 
-        // Top priority links: Home & Help
         menuCol.addView(makeSidebarItem("🏠 Home (Initialise)", "#1D4ED8") {
             closeSidebar()
             reinitialiseAppHome()
@@ -570,7 +579,6 @@ class MainActivity : AppCompatActivity() {
             ).apply { topMargin = 10; bottomMargin = 16 }
         })
 
-        // All app links
         menuCol.addView(makeSidebarItem("📱 Default App", "#6D28D9") {
             closeSidebar()
             requestDefaultDialer()
@@ -1291,23 +1299,33 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "Already set as Default Caller App", Toast.LENGTH_SHORT).show()
             return
         }
-        val roleManager = getSystemService(RoleManager::class.java)
-        if (roleManager.isRoleAvailable(RoleManager.ROLE_DIALER) &&
-            !roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
-        ) {
-            try {
-                roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER))
-                return
-            } catch (_: Exception) {
-            }
-        }
-        val intent = Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
+
+        val changeIntent = Intent(TelecomManager.ACTION_CHANGE_DEFAULT_DIALER).apply {
             putExtra(TelecomManager.EXTRA_CHANGE_DEFAULT_DIALER_PACKAGE_NAME, packageName)
         }
         try {
-            roleLauncher.launch(intent)
+            roleLauncher.launch(changeIntent)
+            return
         } catch (_: Exception) {
+        }
+
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val roleManager = getSystemService(RoleManager::class.java)
+            if (roleManager.isRoleAvailable(RoleManager.ROLE_DIALER) &&
+                !roleManager.isRoleHeld(RoleManager.ROLE_DIALER)
+            ) {
+                try {
+                    roleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_DIALER))
+                    return
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        try {
             startActivity(Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+        } catch (_: Exception) {
+            Toast.makeText(this, "Open Settings > Apps > Default apps manually", Toast.LENGTH_LONG).show()
         }
     }
 
