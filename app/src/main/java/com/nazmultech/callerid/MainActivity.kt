@@ -8,7 +8,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.ContactsContract
@@ -60,6 +62,7 @@ data class PresentationModel(
     val cardRadius: Float,
     val cardStrokeWidth: Int,
     val cardElevation: Float,
+    val buttonStyle: String,
     val palette: List<Pair<String, String>>
 )
 
@@ -96,6 +99,7 @@ class MainActivity : AppCompatActivity() {
             cardRadius = 12f,
             cardStrokeWidth = 4,
             cardElevation = 12f,
+            buttonStyle = "neon",
             palette = listOf(
                 "#0F172A" to "#22D3EE",
                 "#111827" to "#38BDF8",
@@ -108,7 +112,7 @@ class MainActivity : AppCompatActivity() {
         PresentationModel(
             id = 1,
             title = "2. Royal Glass",
-            subtitle = "Deep violet layers & luminous cards",
+            subtitle = "Glossy pill buttons & luminous cards",
             screenBgStart = "#1E1035",
             screenBgEnd = "#3B0764",
             headerBg = "#7E22CE",
@@ -126,6 +130,7 @@ class MainActivity : AppCompatActivity() {
             cardRadius = 30f,
             cardStrokeWidth = 3,
             cardElevation = 10f,
+            buttonStyle = "glossy_pill",
             palette = listOf(
                 "#FAF5FF" to "#7E22CE",
                 "#FDF4FF" to "#C026D3",
@@ -138,7 +143,7 @@ class MainActivity : AppCompatActivity() {
         PresentationModel(
             id = 2,
             title = "3. Emerald Editorial",
-            subtitle = "Crisp academic forest & mint layout",
+            subtitle = "Soft capsule buttons & mint layout",
             screenBgStart = "#062C22",
             screenBgEnd = "#134E4A",
             headerBg = "#047857",
@@ -156,6 +161,7 @@ class MainActivity : AppCompatActivity() {
             cardRadius = 18f,
             cardStrokeWidth = 3,
             cardElevation = 6f,
+            buttonStyle = "soft_capsule",
             palette = listOf(
                 "#ECFDF5" to "#047857",
                 "#F0FDFA" to "#0F766E",
@@ -168,7 +174,7 @@ class MainActivity : AppCompatActivity() {
         PresentationModel(
             id = 3,
             title = "4. Sunset Warm",
-            subtitle = "Amber glow & cozy rounded cards",
+            subtitle = "Raised 3D push buttons & warm cards",
             screenBgStart = "#2A0A18",
             screenBgEnd = "#431407",
             headerBg = "#C2410C",
@@ -186,6 +192,7 @@ class MainActivity : AppCompatActivity() {
             cardRadius = 26f,
             cardStrokeWidth = 3,
             cardElevation = 9f,
+            buttonStyle = "push_3d",
             palette = listOf(
                 "#FFF7ED" to "#C2410C",
                 "#FEF2F2" to "#DC2626",
@@ -198,7 +205,7 @@ class MainActivity : AppCompatActivity() {
         PresentationModel(
             id = 4,
             title = "5. Minimal Paper",
-            subtitle = "Clean daylight sheet & high readability",
+            subtitle = "Clean outline pills & high readability",
             screenBgStart = "#F1F5F9",
             screenBgEnd = "#E2E8F0",
             headerBg = "#0F172A",
@@ -216,6 +223,7 @@ class MainActivity : AppCompatActivity() {
             cardRadius = 14f,
             cardStrokeWidth = 2,
             cardElevation = 3f,
+            buttonStyle = "minimal_outline",
             palette = listOf(
                 "#FFFFFF" to "#0F172A",
                 "#F8FAFC" to "#1E40AF",
@@ -343,7 +351,7 @@ class MainActivity : AppCompatActivity() {
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = makeCardBg("#0F172A", "#93C5FD", radius = 14f, strokeWidth = 2)
+            background = makeStyledButtonDrawable("#0F172A", isCompact = true)
             setPadding(20, 10, 20, 10)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -437,7 +445,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showAddOrEditDialog(existing = null) }
         }
         val bookmarkBtn = makeActionBtn("Bookmarks", "#EAB308").apply {
-            setTextColor(Color.parseColor("#0F172A"))
+            if (activeModel.buttonStyle != "minimal_outline") setTextColor(Color.parseColor("#0F172A"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 leftMargin = 4; rightMargin = 4
             }
@@ -625,7 +633,7 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(if (darkText) Color.parseColor("#0F172A") else Color.WHITE)
-            background = makeCardBg(bgHex, "#94A3B8", radius = 16f, strokeWidth = 2)
+            background = makeStyledButtonDrawable(bgHex, isCompact = false)
             setPadding(24, 20, 20, 20)
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -672,7 +680,14 @@ class MainActivity : AppCompatActivity() {
                     .edit()
                     .putInt("model_id", chosen.id)
                     .apply()
-                applyPresentationModel(chosen, refreshResults = true)
+                val prevQuery = currentQuery
+                val prevPage = currentPage
+                buildUi()
+                updateCount()
+                if (prevQuery.isNotBlank()) {
+                    searchInput.setText(prevQuery)
+                    performSearch(prevQuery, prevPage)
+                }
                 Toast.makeText(this, "Applied ${chosen.title}", Toast.LENGTH_SHORT).show()
             }
             .setNegativeButton("Close", null)
@@ -1439,7 +1454,7 @@ class MainActivity : AppCompatActivity() {
                 textSize = 14f
                 isAllCaps = false
                 setTextColor(Color.WHITE)
-                background = makeCardBg("#0EA5E9", "#0284C7", radius = 24f)
+                background = makeStyledButtonDrawable("#0EA5E9", isCompact = true)
                 minimumWidth = 0
                 minWidth = 0
                 setPadding(18, 8, 18, 8)
@@ -1699,6 +1714,96 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun lightenColor(color: Int, factor: Float = 0.28f): Int {
+        val r = (Color.red(color) + (255 - Color.red(color)) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) + (255 - Color.green(color)) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) + (255 - Color.blue(color)) * factor).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun darkenColor(color: Int, factor: Float = 0.26f): Int {
+        val r = (Color.red(color) * (1f - factor)).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * (1f - factor)).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * (1f - factor)).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
+    }
+
+    private fun makeStyledButtonDrawable(colorHex: String, isCompact: Boolean = false): Drawable {
+        val base = Color.parseColor(colorHex)
+        val light = lightenColor(base, 0.34f)
+        val dark = darkenColor(base, 0.28f)
+
+        return when (activeModel.buttonStyle) {
+            "glossy_pill" -> {
+                val radius = 999f
+                val outer = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(light, base, dark)
+                ).apply {
+                    cornerRadius = radius
+                    setStroke(if (isCompact) 3 else 4, lightenColor(base, 0.45f))
+                }
+                val innerGloss = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(Color.argb(115, 255, 255, 255), Color.argb(15, 255, 255, 255))
+                ).apply {
+                    cornerRadius = radius
+                    setStroke(2, Color.argb(170, 255, 255, 255))
+                }
+                LayerDrawable(arrayOf(outer, innerGloss)).apply {
+                    setLayerInset(1, 5, 5, 5, 8)
+                }
+            }
+
+            "push_3d" -> {
+                val radius = 28f
+                val bottomBase = GradientDrawable().apply {
+                    setColor(darkenColor(base, 0.42f))
+                    cornerRadius = radius
+                }
+                val topFace = GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(light, base)
+                ).apply {
+                    cornerRadius = radius
+                    setStroke(2, Color.argb(140, 255, 255, 255))
+                }
+                LayerDrawable(arrayOf(bottomBase, topFace)).apply {
+                    setLayerInset(1, 0, 0, 0, if (isCompact) 6 else 10)
+                }
+            }
+
+            "soft_capsule" -> {
+                val radius = 36f
+                GradientDrawable(
+                    GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(lightenColor(base, 0.18f), base, dark)
+                ).apply {
+                    cornerRadius = radius
+                    setStroke(3, Color.argb(160, 255, 255, 255))
+                }
+            }
+
+            "minimal_outline" -> {
+                GradientDrawable().apply {
+                    setColor(Color.WHITE)
+                    cornerRadius = 999f
+                    setStroke(4, base)
+                }
+            }
+
+            else -> {
+                GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT,
+                    intArrayOf(dark, base, light)
+                ).apply {
+                    cornerRadius = 14f
+                    setStroke(4, lightenColor(base, 0.55f))
+                }
+            }
+        }
+    }
+
     private fun makeCardBg(
         fillHex: String,
         strokeHex: String,
@@ -1713,24 +1818,28 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun makeActionBtn(label: String, colorHex: String): Button {
+        val isMinimal = activeModel.buttonStyle == "minimal_outline"
         return Button(this).apply {
             text = label
             textSize = 12f
             isAllCaps = false
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = makeCardBg(colorHex, colorHex, radius = (activeModel.cardRadius * 0.7f).coerceIn(10f, 22f))
+            setTextColor(if (isMinimal) Color.parseColor(colorHex) else Color.WHITE)
+            background = makeStyledButtonDrawable(colorHex, isCompact = false)
+            setPadding(16, 12, 16, 12)
         }
     }
 
     private fun makeEqualBtn(label: String, colorHex: String, isLast: Boolean = false): Button {
+        val isMinimal = activeModel.buttonStyle == "minimal_outline"
         return Button(this).apply {
             text = label
             textSize = 11f
             isAllCaps = false
-            setTextColor(Color.WHITE)
-            background = makeCardBg(colorHex, colorHex, radius = (activeModel.cardRadius * 0.5f).coerceIn(8f, 16f))
-            setPadding(4, 10, 4, 10)
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (isMinimal) Color.parseColor(colorHex) else Color.WHITE)
+            background = makeStyledButtonDrawable(colorHex, isCompact = true)
+            setPadding(6, 10, 6, 10)
             layoutParams = LinearLayout.LayoutParams(
                 0,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
