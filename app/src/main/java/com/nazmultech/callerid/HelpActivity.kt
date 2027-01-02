@@ -63,7 +63,7 @@ class HelpActivity : AppCompatActivity() {
             settings.domStorageEnabled = true
             settings.allowFileAccess = true
             webViewClient = WebViewClient()
-            loadUrl("file:///android_asset/Help.html")
+            loadUrl("file:///android_asset/help.html")
         }
 
         root.addView(topBar)
