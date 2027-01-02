@@ -31,6 +31,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
+import androidx.core.view.GravityCompat
+import androidx.drawerlayout.widget.DrawerLayout
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -227,6 +229,8 @@ class MainActivity : AppCompatActivity() {
 
     private var activeModel: PresentationModel = presentationModels[1]
 
+    private lateinit var drawerLayout: DrawerLayout
+    private lateinit var sidebarDrawer: ScrollView
     private lateinit var rootLayout: LinearLayout
     private lateinit var headerCard: LinearLayout
     private lateinit var headerTitleText: TextView
@@ -297,30 +301,67 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildUi() {
+        drawerLayout = DrawerLayout(this).apply {
+            layoutParams = DrawerLayout.LayoutParams(
+                DrawerLayout.LayoutParams.MATCH_PARENT,
+                DrawerLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+
         rootLayout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 24, 24, 18)
+            layoutParams = DrawerLayout.LayoutParams(
+                DrawerLayout.LayoutParams.MATCH_PARENT,
+                DrawerLayout.LayoutParams.MATCH_PARENT
+            )
         }
 
         headerCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 22, 28, 22)
+            setPadding(24, 20, 24, 20)
         }
+
+        val topTitleRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val menuBtn = Button(this).apply {
+            text = "☰ Menu"
+            textSize = 13f
+            isAllCaps = false
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = makeCardBg("#0F172A", "#93C5FD", radius = 14f, strokeWidth = 2)
+            setPadding(20, 10, 20, 10)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { rightMargin = 14 }
+            setOnClickListener { openSidebar() }
+        }
+
         headerTitleText = TextView(this).apply {
             text = "Nazmul's Smart Caller Tool"
-            textSize = 21f
+            textSize = 20f
             setTypeface(typeface, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
+
+        topTitleRow.addView(menuBtn)
+        topTitleRow.addView(headerTitleText)
+
         statusText = TextView(this).apply {
             textSize = 13f
-            setPadding(0, 4, 0, 0)
+            setPadding(0, 6, 0, 0)
         }
         modelBadgeText = TextView(this).apply {
             textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
-            setPadding(0, 6, 0, 0)
+            setPadding(0, 4, 0, 0)
         }
-        headerCard.addView(headerTitleText)
+        headerCard.addView(topTitleRow)
         headerCard.addView(statusText)
         headerCard.addView(modelBadgeText)
 
@@ -477,9 +518,135 @@ class MainActivity : AppCompatActivity() {
         rootLayout.addView(scroll)
         rootLayout.addView(dialpadDrawer)
         rootLayout.addView(toggleDialpadBtn)
-        setContentView(rootLayout)
+
+        sidebarDrawer = buildSidebarDrawer()
+
+        drawerLayout.addView(rootLayout)
+        drawerLayout.addView(sidebarDrawer)
+        setContentView(drawerLayout)
 
         applyPresentationModel(activeModel, refreshResults = false)
+    }
+
+    private fun buildSidebarDrawer(): ScrollView {
+        val drawerWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt().coerceAtLeast(520)
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#111827"))
+            layoutParams = DrawerLayout.LayoutParams(
+                drawerWidth,
+                DrawerLayout.LayoutParams.MATCH_PARENT,
+                GravityCompat.START
+            )
+        }
+
+        val menuCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(24, 32, 24, 32)
+        }
+
+        menuCol.addView(TextView(this).apply {
+            text = "Navigation Sidebar"
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#E9D5FF"))
+            setPadding(0, 0, 0, 18)
+        })
+
+        // Top priority links: Home & Help
+        menuCol.addView(makeSidebarItem("🏠 Home (Initialise)", "#1D4ED8") {
+            closeSidebar()
+            reinitialiseAppHome()
+        })
+        menuCol.addView(makeSidebarItem("❓ Help (Help.html)", "#7E22CE") {
+            closeSidebar()
+            startActivity(Intent(this, HelpActivity::class.java))
+        })
+
+        menuCol.addView(View(this).apply {
+            setBackgroundColor(Color.parseColor("#334155"))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                3
+            ).apply { topMargin = 10; bottomMargin = 16 }
+        })
+
+        // All app links
+        menuCol.addView(makeSidebarItem("📱 Default App", "#6D28D9") {
+            closeSidebar()
+            requestDefaultDialer()
+        })
+        menuCol.addView(makeSidebarItem("💾 Backup", "#4F46E5") {
+            closeSidebar()
+            showExportDialog()
+        })
+        menuCol.addView(makeSidebarItem("📥 Import", "#059669") {
+            closeSidebar()
+            importFromPhoneContacts()
+        })
+        menuCol.addView(makeSidebarItem("➕ +Add", "#D97706") {
+            closeSidebar()
+            showAddOrEditDialog(existing = null)
+        })
+        menuCol.addView(makeSidebarItem("🕒 History", "#DB2777") {
+            closeSidebar()
+            showHistoryPopupCard()
+        })
+        menuCol.addView(makeSidebarItem("⭐ Bookmarks", "#EAB308", darkText = true) {
+            closeSidebar()
+            showBookmarksPopupCard()
+        })
+        menuCol.addView(makeSidebarItem("📅 Explorer", "#0D9488") {
+            closeSidebar()
+            showHistoryExplorerDialog()
+        })
+
+        scroll.addView(menuCol)
+        return scroll
+    }
+
+    private fun makeSidebarItem(
+        label: String,
+        bgHex: String,
+        darkText: Boolean = false,
+        onClick: () -> Unit
+    ): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 15f
+            isAllCaps = false
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (darkText) Color.parseColor("#0F172A") else Color.WHITE)
+            background = makeCardBg(bgHex, "#94A3B8", radius = 16f, strokeWidth = 2)
+            setPadding(24, 20, 20, 20)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 12 }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun openSidebar() {
+        drawerLayout.openDrawer(GravityCompat.START)
+    }
+
+    private fun closeSidebar() {
+        drawerLayout.closeDrawer(GravityCompat.START)
+    }
+
+    private fun reinitialiseAppHome() {
+        currentQuery = ""
+        currentPage = 0
+        totalMatches = 0
+        searchInput.setText("")
+        dialDisplay.setText("")
+        resultsContainer.removeAllViews()
+        isDialpadOpen = false
+        dialpadDrawer.visibility = View.GONE
+        updatePagerUi()
+        initializeAfterUnlock()
+        Toast.makeText(this, "App re-initialised", Toast.LENGTH_SHORT).show()
     }
 
     private fun showPresentationModelDialog() {
