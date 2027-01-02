@@ -1,11 +1,18 @@
 package com.nazmultech.callerid
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.telecom.Call
 import android.telecom.InCallService
 import androidx.core.app.NotificationCompat
@@ -13,21 +20,51 @@ import androidx.core.app.NotificationCompat
 class MyInCallService : InCallService() {
 
     companion object {
-        private const val CHANNEL_ID = "caller_fullscreen_channel"
+        private const val CHANNEL_ID = "caller_fullscreen_channel_v2"
         private const val NOTIF_ID = 7001
         var activeCall: Call? = null
             private set
+
+        private var activeRingtone: Ringtone? = null
+        private var activeVibrator: Vibrator? = null
+
+        fun stopRinging() {
+            try {
+                activeRingtone?.stop()
+            } catch (_: Exception) {
+            }
+            activeRingtone = null
+
+            try {
+                activeVibrator?.cancel()
+            } catch (_: Exception) {
+            }
+            activeVibrator = null
+        }
     }
 
     private val callCallback = object : Call.Callback() {
         override fun onStateChanged(call: Call, state: Int) {
-            if (state == Call.STATE_DISCONNECTED) {
-                cancelCallNotification()
-                if (activeCall == call) {
-                    activeCall = null
+            when (state) {
+                Call.STATE_RINGING -> {
+                    startRingingIfNeeded()
+                    bringCallScreenToFront(call)
                 }
-            } else {
-                bringCallScreenToFront(call)
+                Call.STATE_ACTIVE,
+                Call.STATE_HOLDING -> {
+                    stopRinging()
+                    bringCallScreenToFront(call)
+                }
+                Call.STATE_DISCONNECTED -> {
+                    stopRinging()
+                    cancelCallNotification()
+                    if (activeCall == call) {
+                        activeCall = null
+                    }
+                }
+                else -> {
+                    bringCallScreenToFront(call)
+                }
             }
         }
     }
@@ -41,16 +78,71 @@ class MyInCallService : InCallService() {
         super.onCallAdded(call)
         activeCall = call
         call.registerCallback(callCallback)
+
+        if (call.state == Call.STATE_RINGING) {
+            startRingingIfNeeded()
+        }
         bringCallScreenToFront(call)
     }
 
     override fun onCallRemoved(call: Call) {
         super.onCallRemoved(call)
         call.unregisterCallback(callCallback)
+        stopRinging()
         if (activeCall == call) {
             activeCall = null
         }
         cancelCallNotification()
+    }
+
+    override fun onDestroy() {
+        stopRinging()
+        super.onDestroy()
+    }
+
+    private fun startRingingIfNeeded() {
+        try {
+            val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            if (am.ringerMode == AudioManager.RINGER_MODE_SILENT) {
+                return
+            }
+
+            if (am.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
+                if (activeRingtone == null) {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    if (uri != null) {
+                        val rt = RingtoneManager.getRingtone(applicationContext, uri)
+                        if (rt != null) {
+                            rt.audioAttributes = AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                                rt.isLooping = true
+                            }
+                            activeRingtone = rt
+                        }
+                    }
+                }
+                if (activeRingtone?.isPlaying != true) {
+                    activeRingtone?.play()
+                }
+            }
+
+            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (vib != null && vib.hasVibrator() && activeVibrator == null) {
+                activeVibrator = vib
+                val pattern = longArrayOf(0, 600, 800, 600, 800)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(VibrationEffect.createWaveform(pattern, 0))
+                } else {
+                    @Suppress("DEPRECATION")
+                    vib.vibrate(pattern, 0)
+                }
+            }
+        } catch (_: Exception) {
+        }
     }
 
     private fun bringCallScreenToFront(call: Call) {
@@ -94,6 +186,7 @@ class MyInCallService : InCallService() {
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setFullScreenIntent(fullScreenPendingIntent, true)
+            .setSound(null) // Ringtone is handled directly by RingtoneManager so it loops cleanly
             .setOngoing(true)
             .build()
 
@@ -115,7 +208,9 @@ class MyInCallService : InCallService() {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Full-screen alert for incoming and active calls"
-                lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                setSound(null, null)
+                enableVibration(false)
             }
             nm.createNotificationChannel(channel)
         }
